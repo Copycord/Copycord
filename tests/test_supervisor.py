@@ -738,3 +738,63 @@ def test_import_error_logs_the_doctor_hint_once_and_backs_off(caplog):
     assert len(hints) == 1
     assert "pydantic_core._pydantic_core" in hints[0].getMessage()
     assert hints[0].levelno == logging.ERROR
+
+
+def _deny_bind(monkeypatch, exc):
+    class DenyingSocket:
+        def __init__(self, *a, **kw):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def setsockopt(self, *a):
+            pass
+
+        def bind(self, addr):
+            raise exc
+
+    monkeypatch.setattr(sup_mod.socket, "socket", DenyingSocket)
+
+
+def _winerror_10013():
+    e = PermissionError(13, "An attempt was made to access a socket in a way forbidden")
+    e.winerror = 10013
+    return e
+
+
+@pytest.mark.parametrize("exc", [PermissionError(13, "denied"), _winerror_10013()])
+def test_a_port_the_system_denies_is_reported_with_its_number(monkeypatch, exc):
+    _deny_bind(monkeypatch, exc)
+    with pytest.raises(sup_mod.PortDeniedError) as e:
+        sup_mod.port_free("127.0.0.1", 8080)
+    assert e.value.port == 8080
+
+
+def test_a_busy_port_is_still_busy_not_denied():
+    holder, port = _held_port()
+    try:
+        assert sup_mod.port_free("127.0.0.1", port) is False
+    finally:
+        holder.close()
+
+
+def test_control_port_the_system_denies_stops_the_start(monkeypatch):
+    import websockets
+
+    async def denied(*a, **kw):
+        raise _winerror_10013()
+
+    monkeypatch.setattr(websockets, "serve", denied)
+
+    async def main():
+        ctl = sup_mod.ControlEndpoint(RoleSupervisor("server", FakeRole("server")),
+                                      "127.0.0.1", 9101, port_wait=5)
+        with pytest.raises(sup_mod.PortDeniedError) as e:
+            await ctl.start()
+        assert e.value.port == 9101
+
+    asyncio.run(main())

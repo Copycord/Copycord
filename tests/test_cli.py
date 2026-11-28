@@ -1662,3 +1662,33 @@ def test_backup_dir_defaults_to_the_data_folder(native, monkeypatch):
     assert f"BACKUP_DIR={envfile._quote(str(backups_dir()))}" in envfile.template(home).splitlines()
     monkeypatch.setenv("BACKUP_DIR", str(native / "elsewhere"))
     assert backups_dir() == (native / "elsewhere").resolve()
+
+
+def test_run_names_the_port_the_system_denied(data_dir, monkeypatch, capsys):
+    from copycord import supervisor
+
+    async def fake_run():
+        raise supervisor.PortDeniedError(8080)
+
+    monkeypatch.setattr(supervisor, "run", fake_run)
+    monkeypatch.setenv("PASSWORD", "a-real-one")
+    monkeypatch.delenv("ADMIN_PORT", raising=False)
+    assert cli.main(["run"]) == 1
+    out = capsys.readouterr()
+    text = " ".join((out.out + out.err).split())
+    assert "denied access to port 8080" in text
+    assert "ADMIN_PORT" in text
+
+
+def test_run_points_a_denied_control_port_at_its_own_setting(data_dir, monkeypatch, capsys):
+    from copycord import supervisor
+
+    async def fake_run():
+        raise supervisor.PortDeniedError(9101)
+
+    monkeypatch.setattr(supervisor, "run", fake_run)
+    monkeypatch.setenv("PASSWORD", "a-real-one")
+    monkeypatch.delenv("CONTROL_PORT_SERVER", raising=False)
+    assert cli.main(["run"]) == 1
+    out = capsys.readouterr()
+    assert "CONTROL_PORT_SERVER" in " ".join((out.out + out.err).split())

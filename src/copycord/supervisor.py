@@ -76,8 +76,24 @@ class PortBusyError(Exception):
         self.port = port
 
 
+class PortDeniedError(Exception):
+    """The operating system refused to let Copycord bind a port.
+
+    On Windows this is WinError 10013, which a bind gets inside a port range that
+    Hyper-V, WSL or Docker reserved; elsewhere it is EACCES, such as a port below 1024.
+    """
+
+    def __init__(self, port: int):
+        super().__init__(f"access to port {port} was denied")
+        self.port = port
+
+
 def port_in_use(e: OSError) -> bool:
     return e.errno in (errno.EADDRINUSE, 10048) or getattr(e, "winerror", None) == 10048
+
+
+def port_denied(e: OSError) -> bool:
+    return e.errno in (errno.EACCES, 10013) or getattr(e, "winerror", None) == 10013
 
 
 def port_free(host: str, port: int) -> bool:
@@ -91,6 +107,8 @@ def port_free(host: str, port: int) -> bool:
         except OSError as e:
             if port_in_use(e):
                 return False
+            if port_denied(e):
+                raise PortDeniedError(port) from None
             raise
     return not (sys.platform == "win32" and _wildcard_busy(port))
 
@@ -337,6 +355,8 @@ class ControlEndpoint:
                 )
                 break
             except OSError as e:
+                if port_denied(e):
+                    raise PortDeniedError(self.port) from None
                 if not port_in_use(e):
                     raise
                 if time.monotonic() >= deadline:
