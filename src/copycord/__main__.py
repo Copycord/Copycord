@@ -2755,6 +2755,30 @@ def port_busy_message(port: int) -> None:
     ui.fail(text, hint, stream=sys.stderr)
 
 
+def port_denied_message(port: int) -> None:
+    """What `copycord run` prints when the system refuses to let it bind a port."""
+    from copycord import logging_setup, ui
+    from copycord.common import ports
+
+    text = f"The system denied access to port {port}, so Copycord cannot start"
+    names = {
+        int(os.getenv("ADMIN_PORT") or ports.DEFAULT_ADMIN_PORT): "ADMIN_PORT",
+        int(os.getenv("CONTROL_PORT_SERVER") or ports.DEFAULT_SERVER_CONTROL_PORT): "CONTROL_PORT_SERVER",
+        int(os.getenv("CONTROL_PORT_CLIENT") or ports.DEFAULT_CLIENT_CONTROL_PORT): "CONTROL_PORT_CLIENT",
+    }
+    setting = names.get(port, "ADMIN_PORT")
+    if sys.platform == "win32":
+        hint = (f"Windows may have reserved it (Hyper-V, WSL and Docker do): check with "
+                f"{ui.cmd('netsh interface ipv4 show excludedportrange protocol=tcp', stream=sys.stderr)}, "
+                f"then restart the Windows NAT service or set {setting} to a port outside "
+                f"those ranges, such as 18080")
+    else:
+        hint = f"a port below 1024 needs extra rights: set {setting} to a higher port"
+    if logging_setup.WINDOWLESS:
+        logging.getLogger("copycord.supervisor").error("%s. %s", text, hint)
+    ui.fail(text, hint, stream=sys.stderr)
+
+
 def migrate_on_start() -> None:
     """Move an old flat native home into data and logs folders; on failure keep it."""
     from copycord.common.paths import migrate_layout
@@ -2877,6 +2901,9 @@ def run_command(argv: Optional[List[str]] = None) -> int:
             return 1
         except supervisor.PortBusyError as e:
             port_busy_message(e.port)
+            return 1
+        except supervisor.PortDeniedError as e:
+            port_denied_message(e.port)
             return 1
         return 0
     return 2
