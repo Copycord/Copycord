@@ -46,7 +46,7 @@ A guild mapping links a source server to your clone server. Mappings are locked 
 4. In **Clone Guild**, enter the ID of your clone server.
 5. Click **Save Mapping**.
 
-The same window holds the [cloning options](/docs/configuration/cloning-options) for this mapping. You can add as many mappings as you need.
+The same window holds the [cloning options](/docs/configuration/cloning-options) for this mapping. You can add as many mappings as you need, each with its own clone server.
 
 ## Start the bots
 

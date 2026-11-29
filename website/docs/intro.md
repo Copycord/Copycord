@@ -27,7 +27,7 @@ Source server ──► Client (user account) ──► Server (bot) ──► C
 
 ## Features
 
-- **Several servers at once**: clone as many source servers as you need.
+- **Several servers at once**: clone as many source servers as you need, each into its own clone server.
 - **Real-time messages**: new messages, edits and deletions appear in the clone within seconds.
 - **Structure sync**: new, renamed and deleted channels and roles are applied to the clone.
 - **Tasks**: copy channel history, purge messages or assets, export messages and DMs, download avatars and list server members, with progress and a history of every run.
