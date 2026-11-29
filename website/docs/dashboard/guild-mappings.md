@@ -9,7 +9,7 @@ A guild mapping links a source server (the host) to the server that receives the
 
 Mappings are in the **Cloning Configuration** card of the **Configuration** page. You can add or edit them only while the bots are stopped; while the bots run, the cards are locked and show **Stop the bots to edit mappings**.
 
-You can have as many mappings as you need, for example several host servers into one clone server, or one host server into several clones. Each mapping has its own settings and filters.
+You can have as many mappings as you need. Each mapping links one host server to one clone server, and a clone server can belong to only one mapping: Copycord refuses a second mapping for a clone server that is already used. To copy several host servers, give each its own clone server. You can also copy one host server into several clone servers, with one mapping for each. Each mapping has its own settings and filters.
 
 ## Create a mapping
 
@@ -17,7 +17,7 @@ You can have as many mappings as you need, for example several host servers into
 2. In **Cloning Configuration**, click the **+** tile (**Add new mapping**).
 3. In **Mapping Name**, enter a name for the mapping.
 4. In **Host Guild**, enter the ID of the server to copy from. Your user account must be in it.
-5. In **Clone Guild**, enter the ID of the server to copy to. Your bot must be installed in it.
+5. In **Clone Guild**, enter the ID of the server to copy to. Your bot must be installed in it, and no other mapping can already use it.
 6. Optional: change the settings.
 7. Click **Save Mapping**.
 
