@@ -74,5 +74,5 @@ Now that your first clone is running, explore these features:
 - **[Learn slash commands](/docs/commands/overview)** — Manage your clone from within Discord
 
 :::tip Multiple servers
-You can create as many guild mappings as you need — Copycord supports cloning multiple source servers simultaneously.
+You can create as many guild mappings as you need. Each mapping needs its own clone server, so Copycord can clone several source servers simultaneously, each into its own clone server.
 :::

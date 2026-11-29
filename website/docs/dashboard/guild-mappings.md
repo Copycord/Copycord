@@ -99,11 +99,12 @@ Deleting a mapping removes the link between the source and clone servers. It doe
 
 ## Multiple mappings
 
-Copycord supports multiple guild mappings simultaneously. You can:
+Copycord supports multiple guild mappings simultaneously. Each mapping links one source server to one clone server. You can:
 
-- Clone several source servers into one clone server
-- Clone one source server into multiple clone servers
-- Any combination of source → clone pairs
+- Clone one source server into multiple clone servers, with one mapping for each
+- Clone several source servers, each into its own clone server
+
+A clone server can belong to only one mapping. Copycord refuses to create a second mapping for a clone server that is already used, so several source servers cannot share one clone server.
 
 Each mapping operates independently with its own filters and settings.
 
