@@ -48,10 +48,11 @@ Click the **Start** button to launch both the server bot and client bot. The sta
 
 A **guild mapping** links a source server to your clone server:
 
-1. Click **Create Mapping** (or go to the Guilds page)
-2. Select the **Source Server** — the server you want to clone (must be accessible by your user account)
-3. Select the **Clone Server** — the empty server where your bot is
-4. Click **Create**
+1. Open the **Configuration** page and, in the **Cloning Configuration** card, click the **+** tile (**Add new mapping**). Mappings are not created on the Guilds page.
+2. Optional: enter a **Mapping Name**.
+3. In **Host Guild**, enter the ID of the server you want to clone (your user account must be a member of it).
+4. In **Clone Guild**, enter the ID of your clone server (the empty server where your bot is).
+5. Click **Save Mapping**.
 
 ## 7. Watch the magic
 

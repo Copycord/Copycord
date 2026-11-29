@@ -9,12 +9,14 @@ Copycord's web dashboard is a modern, feature-rich interface for managing all as
 
 ## Dashboard home
 
-The main dashboard page gives you an at-a-glance view of your entire setup:
+The **Configuration** page is the main dashboard page. It holds these cards:
 
-- **Bot status** — Connection status and uptime for both the server bot and client bot
-- **Guild mappings** — All your source → clone server pairs
-- **Quick actions** — Start/stop bots, create new mappings
-- **Activity feed** — Recent events and operations
+- **Bots**: start and stop the bots and see whether they are running
+- **Global Configuration**: tokens and settings that apply to every mapping
+- **Cloning Configuration**: your guild mappings, where you add, edit, pause and delete them
+- **Notifications**, **Sync Settings** and **Proxy**: settings cards for each of those areas
+
+The top of the page also has links to GitHub, the Discord server and the donation page.
 
 ## Navigation
 

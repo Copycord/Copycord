@@ -9,13 +9,17 @@ A **guild mapping** is the core concept in Copycord — it defines a link betwee
 
 ## Creating a mapping
 
-1. Navigate to the **Guilds** page in the dashboard
-2. Click **Create Mapping**
-3. Select the **Source Server** — the server your user account has access to
-4. Select the **Clone Server** — the server where your bot is installed
-5. Click **Create**
+1. Open the **Configuration** page in the dashboard.
+2. In the **Cloning Configuration** card, click the **+** tile (**Add new mapping**).
+3. In **Mapping Name**, enter a name for the mapping.
+4. In **Host Guild**, enter the ID of the source server. Your user account must be a member of it.
+5. In **Clone Guild**, enter the ID of the clone server. Your bot must be installed in it, and no other mapping can already use it.
+6. Optional: change the settings.
+7. Click **Save Mapping**.
 
-Once created, Copycord will immediately begin syncing the structure (channels, categories, roles) from the source to the clone.
+Mappings are created on the Configuration page only. The **Guilds** page lists the servers your user account is in and does not create mappings.
+
+Once the mapping exists and both bots are running, Copycord syncs the structure (channels, categories, roles) from the source to the clone.
 
 ## Managing mappings
 
