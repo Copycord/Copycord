@@ -87,6 +87,11 @@ _SESSION_RESET_CODES = frozenset({CloseCode.INVALID_SEQ, CloseCode.SESSION_TIMED
 # and sets the CHANNEL_OBFUSCATED channel flag; detect them with that flag.
 CAPABILITIES = Capabilities.WEB  # 1767421
 
+
+def dumps_compact(payload: Any) -> str:
+    """The browser's JSON: no space after `,` or `:`. Every frame goes out through this."""
+    return json.dumps(payload, separators=(",", ":"))
+
 # The default subscription skips threads the account has not joined; `threads`
 # turns them on. A guild's first frame must carry both `typing` and `threads`:
 # once subscribed via `typing`, adding `threads` later sends no THREAD_LIST_SYNC.
@@ -186,7 +191,7 @@ def build_subscription_frames(
         batch[gid] = copy.deepcopy(features)
         if (
             len(batch) > 1
-            and len(json.dumps({"subscriptions": batch})) > MAX_SUBSCRIPTION_PAYLOAD
+            and len(dumps_compact({"subscriptions": batch})) > MAX_SUBSCRIPTION_PAYLOAD
         ):
             del batch[gid]
             flush()
@@ -1071,7 +1076,7 @@ class GatewayClient:
                 "qos_token": qos.identify_token(self.token, self.user_id),
             },
         }
-        raw = json.dumps(payload).encode("utf-8")
+        raw = dumps_compact(payload).encode("utf-8")
         self.identify_sizes = (len(raw), len(zlib.compress(raw)))
         await self._send(payload)
 
@@ -1248,7 +1253,7 @@ class GatewayClient:
         ws = self._ws
         if ws is None:
             return
-        text = json.dumps(payload)
+        text = dumps_compact(payload)
         try:
             await ws.send(text)
         except _CLOSED_ERRORS:
@@ -1261,7 +1266,7 @@ class GatewayClient:
         ws = self._ws
         if ws is None:
             return
-        text = json.dumps(payload)
+        text = dumps_compact(payload)
         try:
             await ws.send(text)
         except _CLOSED_ERRORS:
@@ -1279,6 +1284,7 @@ class GatewayClient:
 __all__ = [
     "GATEWAY_HOST",
     "CAPABILITIES",
+    "dumps_compact",
     "FOREGROUND_DELAY",
     "SUBSCRIPTION_FEATURES",
     "RESUME_SUBSCRIPTION_FEATURES",

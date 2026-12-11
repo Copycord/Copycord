@@ -14,6 +14,7 @@ import pytest
 
 from curl_cffi.requests.exceptions import RequestException as CurlRequestException
 
+from copycord.server import token_sender
 from copycord.server.token_sender import (
     UserTokenSender,
     SEND_OK,
@@ -1265,3 +1266,42 @@ class TestBodyKeyOrder:
             "flags",
             "attachments",
         ]
+
+
+class TestCompactMultipartBody:
+    """payload_json goes out as the browser's compact JSON, not Python's default spacing."""
+
+    @staticmethod
+    def _recording_mime(monkeypatch):
+        parts = []
+
+        class _Mime:
+            def addpart(self, name, **kw):
+                parts.append((name, kw))
+
+        monkeypatch.setattr(token_sender, "CurlMime", _Mime)
+        return parts
+
+    def test_message_multipart_payload_json_is_compact(self, monkeypatch):
+        parts = self._recording_mime(monkeypatch)
+        sender = _make_sender()
+        sender._build_multipart("a, b: c", [("a.png", b"x", "image/png")])
+
+        name, kw = parts[0]
+        assert name == "payload_json"
+        body = kw["data"]
+        assert isinstance(body, bytes)
+        assert body == json.dumps(json.loads(body), separators=(",", ":")).encode()
+        assert b'"content":"a, b: c"' in body
+
+    def test_forum_multipart_payload_json_is_compact(self, monkeypatch):
+        parts = self._recording_mime(monkeypatch)
+        sender = _make_sender()
+        sender._build_forum_multipart(
+            {"name": "t", "message": {"content": "hi"}}, [("a.png", b"x", "image/png")]
+        )
+
+        name, kw = parts[0]
+        assert name == "payload_json"
+        body = kw["data"]
+        assert body == json.dumps(json.loads(body), separators=(",", ":")).encode()

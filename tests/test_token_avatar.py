@@ -259,14 +259,16 @@ class _FakeGatewayWS:
     def __init__(self, frames):
         self.frames = [json.dumps(f).encode() for f in frames]
         self.sent = []
+        self.sent_raw = []
 
     async def recv(self):
         if not self.frames:
             await asyncio.sleep(3600)
         return self.frames.pop(0), 0
 
-    async def send_json(self, payload):
-        self.sent.append(json.loads(json.dumps(payload)))
+    async def send(self, data, flags=0):
+        self.sent_raw.append(data)
+        self.sent.append(json.loads(data))
 
     async def close(self):
         pass
@@ -306,6 +308,8 @@ class TestAvatarGatewaySession:
             await gw.close()
 
         # An unfocused tab: op 2, op 4, then op 40 heartbeats; never op 41.
+        for raw, frame in zip(ws.sent_raw, ws.sent):
+            assert raw.decode() == json.dumps(frame, separators=(",", ":"))
         ops = [m["op"] for m in ws.sent]
         assert ops[:3] == [2, 4, 40]
         assert set(ops[2:]) == {40}

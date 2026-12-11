@@ -1724,7 +1724,7 @@ class UserTokenSender:
         mime.addpart(
             "payload_json",
             content_type="application/json",
-            data=json.dumps(payload).encode(),
+            data=json.dumps(payload, separators=(",", ":")).encode(),
         )
         for i, (fn, data, ct) in enumerate(files):
             mime.addpart(f"files[{i}]", content_type=ct, filename=fn, data=data)
@@ -1745,7 +1745,7 @@ class UserTokenSender:
         mime.addpart(
             "payload_json",
             content_type="application/json",
-            data=json.dumps(body).encode(),
+            data=json.dumps(body, separators=(",", ":")).encode(),
         )
         for i, (fn, data, ct) in enumerate(files):
             mime.addpart(f"files[{i}]", content_type=ct, filename=fn, data=data)
