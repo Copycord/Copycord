@@ -32,6 +32,7 @@ class FakeWS:
     def __init__(self, frames=(), *, auto_ack=False):
         self.queue = asyncio.Queue()
         self.sent = []
+        self.raw = []
         self.close_code = None
         self.close_reason = ""
         self.closed = False
@@ -49,6 +50,7 @@ class FakeWS:
         self.queue.put_nowait(("close", code, reason))
 
     async def send(self, data):
+        self.raw.append(data)
         msg = json.loads(data)
         self.sent.append(msg)
         if self.auto_ack and msg.get("op") == 40:
@@ -184,7 +186,7 @@ class TestHandshake:
         assert ws.sent[0]["op"] == 2, "IDENTIFY must be the first frame after HELLO"
         d = ws.sent[0]["d"]
         assert d["token"] == TOKEN
-        assert d["capabilities"] == CAPABILITIES == 1734653
+        assert d["capabilities"] == CAPABILITIES == 1767421
         assert d["compress"] is False
         assert d["properties"]["client_build_number"]
         assert d["properties"]["client_launch_id"]
@@ -282,6 +284,56 @@ class TestHandshake:
 
 
 # presence
+
+
+class TestCompactFrames:
+    """Every frame on the wire is the browser's compact JSON."""
+
+    @staticmethod
+    def _assert_compact(ws):
+        assert ws.raw and len(ws.raw) == len(ws.sent)
+        for text, frame in zip(ws.raw, ws.sent):
+            assert text == json.dumps(frame, separators=(",", ":"))
+
+    @pytest.mark.asyncio
+    async def test_identify_op4_op37_op3_op40_are_compact(self):
+        ws = FakeWS([hello(20), ready()], auto_ack=True)
+        client, _ = make_client(ws, presence_delay=0.05)
+        task = asyncio.create_task(client.run(refresh_build=False))
+        await wait_until(lambda: ws.frames(3) and ws.frames(40))
+        await stop(client, task)
+
+        for op in (2, 3, 4, 37, 40):
+            assert ws.frames(op), f"op {op} was not sent"
+        self._assert_compact(ws)
+
+    @pytest.mark.asyncio
+    async def test_identify_sizes_measure_the_compact_bytes(self):
+        ws = FakeWS([hello()])
+        client, _ = make_client(ws)
+        task = asyncio.create_task(client.run(refresh_build=False))
+        await wait_until(lambda: ws.frames(2))
+        await stop(client, task)
+
+        raw = ws.raw[0].encode("utf-8")
+        assert ws.raw[0] == json.dumps(ws.sent[0], separators=(",", ":"))
+        assert client.identify_sizes == (len(raw), len(zlib.compress(raw)))
+
+    @pytest.mark.asyncio
+    async def test_heartbeat_reply_is_compact(self, monkeypatch):
+        monkeypatch.setattr(sc_gateway.random, "random", lambda: 1.0)
+        ws = FakeWS([hello(), {"op": 1, "d": None}])
+        client, _ = make_client(ws)
+        task = asyncio.create_task(client.run(refresh_build=False))
+        await wait_until(lambda: ws.frames(40))
+        await stop(client, task)
+
+        self._assert_compact(ws)
+
+    def test_subscription_batch_cap_measures_the_compact_size(self):
+        for frame in build_subscription_frames(_snowflakes(1000)):
+            size = len(sc_gateway.dumps_compact({"subscriptions": frame["d"]["subscriptions"]}))
+            assert size <= MAX_SUBSCRIPTION_PAYLOAD
 
 
 class TestPresence:
@@ -697,7 +749,7 @@ class TestSubscriptionFrames:
 
     def test_batches_stay_under_byte_cap(self):
         for frame in build_subscription_frames(_snowflakes(1000)):
-            assert len(json.dumps(frame["d"])) <= MAX_SUBSCRIPTION_PAYLOAD
+            assert len(json.dumps(frame["d"], separators=(",", ":"))) <= MAX_SUBSCRIPTION_PAYLOAD
 
     def test_dedupes_and_skips_empty(self):
         frames = build_subscription_frames(["1", 1, None, "", "2", "1"])

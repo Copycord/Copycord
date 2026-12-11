@@ -82,11 +82,15 @@ RESUME_CLOSE_CODE = CloseCode.RESUME
 # Close codes after which only a fresh IDENTIFY works.
 _SESSION_RESET_CODES = frozenset({CloseCode.INVALID_SEQ, CloseCode.SESSION_TIMED_OUT})
 
-# The web client's bits without CHANNEL_OBFUSCATION (that bit opts into
-# obfuscation). Since 2026-11-16 Discord obfuscates channels the account cannot
-# view regardless, so READY still names them `___hidden___` and sets the
-# CHANNEL_OBFUSCATED channel flag; clearing the bit does not restore real names.
-CAPABILITIES = Capabilities.DEFAULT  # 1734653
+# The web client's capabilities, sent as is. Discord obfuscates channels the
+# account cannot view regardless of bit 15, so READY names them `___hidden___`
+# and sets the CHANNEL_OBFUSCATED channel flag; detect them with that flag.
+CAPABILITIES = Capabilities.WEB  # 1767421
+
+
+def dumps_compact(payload: Any) -> str:
+    """The browser's JSON: no space after `,` or `:`. Every frame goes out through this."""
+    return json.dumps(payload, separators=(",", ":"))
 
 # The default subscription skips threads the account has not joined; `threads`
 # turns them on. A guild's first frame must carry both `typing` and `threads`:
@@ -187,7 +191,7 @@ def build_subscription_frames(
         batch[gid] = copy.deepcopy(features)
         if (
             len(batch) > 1
-            and len(json.dumps({"subscriptions": batch})) > MAX_SUBSCRIPTION_PAYLOAD
+            and len(dumps_compact({"subscriptions": batch})) > MAX_SUBSCRIPTION_PAYLOAD
         ):
             del batch[gid]
             flush()
@@ -1072,7 +1076,7 @@ class GatewayClient:
                 "qos_token": qos.identify_token(self.token, self.user_id),
             },
         }
-        raw = json.dumps(payload).encode("utf-8")
+        raw = dumps_compact(payload).encode("utf-8")
         self.identify_sizes = (len(raw), len(zlib.compress(raw)))
         await self._send(payload)
 
@@ -1249,7 +1253,7 @@ class GatewayClient:
         ws = self._ws
         if ws is None:
             return
-        text = json.dumps(payload)
+        text = dumps_compact(payload)
         try:
             await ws.send(text)
         except _CLOSED_ERRORS:
@@ -1262,7 +1266,7 @@ class GatewayClient:
         ws = self._ws
         if ws is None:
             return
-        text = json.dumps(payload)
+        text = dumps_compact(payload)
         try:
             await ws.send(text)
         except _CLOSED_ERRORS:
@@ -1280,6 +1284,7 @@ class GatewayClient:
 __all__ = [
     "GATEWAY_HOST",
     "CAPABILITIES",
+    "dumps_compact",
     "FOREGROUND_DELAY",
     "SUBSCRIPTION_FEATURES",
     "RESUME_SUBSCRIPTION_FEATURES",

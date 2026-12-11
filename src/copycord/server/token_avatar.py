@@ -33,7 +33,7 @@ from copycord.common.token_proxy import (
     warn_no_proxy,
 )
 from copycord.selfclient import qos
-from copycord.selfclient.gateway import IDLE_VOICE_STATE, QOS_VERSION
+from copycord.selfclient.gateway import CAPABILITIES, IDLE_VOICE_STATE, QOS_VERSION
 
 DISCORD_API_BASE = "https://discord.com/api/v9"
 
@@ -63,7 +63,7 @@ _OP_INVALID_SESSION = 9
 _OP_QOS_HEARTBEAT = 40
 
 
-_CAPABILITIES = 1734653
+_CAPABILITIES = CAPABILITIES
 
 
 _READY_TIMEOUT = 20.0

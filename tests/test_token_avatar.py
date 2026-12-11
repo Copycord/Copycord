@@ -329,7 +329,7 @@ class TestAvatarGatewaySession:
             "client_state",
             "qos_token",
         ]
-        assert d["capabilities"] == 1734653
+        assert d["capabilities"] == 1767421
         assert d["qos_token"] == "CgIIAQ=="
         assert d["presence"] == {"status": "unknown", "since": 0, "activities": [], "afk": False}
         assert d["properties"] == token_avatar.gateway_properties("avatar-token")

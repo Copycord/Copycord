@@ -446,3 +446,112 @@ class TestForeground:
         assert len(beats) == 2
         assert waits == [sc.AD_HEARTBEAT_INTERVAL, sc.AD_HEARTBEAT_INTERVAL]
         await rep.close()
+
+
+def _trace(root_name, calls):
+    return json.dumps([root_name, {"micros": 475123, "calls": calls}])
+
+
+GATEWAY_ROOT = "gateway-prd-us-east1-b-test"
+CALLS = [
+    "start_session", {"micros": 316400, "calls": []},
+    "guilds_connect", {"micros": 56900, "calls": []},
+]
+
+
+class TestIdentifyTimings:
+    def test_gateway_root_gives_all_three_in_order(self):
+        out = sc.identify_timings([_trace(GATEWAY_ROOT, CALLS)])
+        assert list(out.items()) == [
+            ("identify_total_server_duration_ms", 475),
+            ("identify_api_duration_ms", 316),
+            ("identify_guilds_duration_ms", 56),
+        ]
+
+    def test_calls_nested_below_the_root_are_found(self):
+        nested = ["discord-sessions-prd-test", {"micros": 470000, "calls": CALLS}]
+        out = sc.identify_timings([_trace(GATEWAY_ROOT, nested)])
+        assert out["identify_api_duration_ms"] == 316
+        assert out["identify_guilds_duration_ms"] == 56
+
+    def test_root_without_the_gateway_prefix_has_no_total(self):
+        out = sc.identify_timings([_trace("other-root", CALLS)])
+        assert list(out.items()) == [
+            ("identify_api_duration_ms", 316),
+            ("identify_guilds_duration_ms", 56),
+        ]
+
+    def test_only_the_calls_that_exist_are_reported(self):
+        calls = ["guilds_connect", {"micros": 1999, "calls": []}]
+        out = sc.identify_timings([_trace(GATEWAY_ROOT, calls)])
+        assert list(out.items()) == [
+            ("identify_total_server_duration_ms", 475),
+            ("identify_guilds_duration_ms", 1),
+        ]
+
+    def test_no_calls_gives_only_the_total(self):
+        assert sc.identify_timings([_trace(GATEWAY_ROOT, [])]) == {
+            "identify_total_server_duration_ms": 475
+        }
+
+    def test_a_root_without_micros_gives_a_zero_total(self):
+        trace = [json.dumps([GATEWAY_ROOT, {"calls": []}])]
+        assert sc.identify_timings(trace) == {"identify_total_server_duration_ms": 0}
+
+    def test_the_last_match_wins(self):
+        calls = [
+            "start_session", {"micros": 1000, "calls": []},
+            "start_session", {"micros": 2000, "calls": []},
+        ]
+        out = sc.identify_timings([_trace("other-root", calls)])
+        assert out == {"identify_api_duration_ms": 2}
+
+    @pytest.mark.parametrize(
+        "trace",
+        [None, [], [""], ["not json"], ["[]"], ["{}"], ['[1, 2]'], "x", [None]],
+    )
+    def test_unreadable_or_empty_traces_give_nothing(self, trace):
+        assert sc.identify_timings(trace) == {}
+
+
+class TestReadyTimingProperties:
+    @staticmethod
+    async def _ready_event(trace):
+        rep = sc.ScienceReporter("ready-science-token", None, _FocusGateway())
+        seen = []
+        rep.track = lambda name, props: seen.append((name, props))
+        rep.flush_soon = lambda delay=0.0: None
+        data = ready_payload()
+        if trace is None:
+            data.pop("_trace", None)
+        else:
+            data["_trace"] = trace
+        await rep.on_ready(data)
+        return seen[0][1]
+
+    @pytest.mark.asyncio
+    async def test_keys_sit_after_unpack_duration_and_before_the_sizes(self):
+        props = await self._ready_event([TRACE])
+        keys = list(props)
+        at = keys.index("unpack_duration_ms")
+        assert keys[at + 1 : at + 4] == [
+            "identify_total_server_duration_ms",
+            "identify_api_duration_ms",
+            "identify_guilds_duration_ms",
+        ]
+        assert keys[at + 4] == "num_guilds"
+
+    @pytest.mark.asyncio
+    async def test_a_non_gateway_root_drops_the_total(self):
+        props = await self._ready_event([_trace("other-root", CALLS)])
+        assert "identify_total_server_duration_ms" not in props
+        assert props["identify_api_duration_ms"] == 316
+        assert props["identify_guilds_duration_ms"] == 56
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("trace", [None, [], ["not json"], [""]])
+    async def test_no_usable_trace_has_none_of_the_keys(self, trace):
+        props = await self._ready_event(trace)
+        assert not [k for k in props if k.startswith("identify_") and k.endswith("_duration_ms")]
+        keys = list(props)
+        assert keys[keys.index("unpack_duration_ms") + 1] == "num_guilds"

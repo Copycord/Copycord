@@ -200,12 +200,10 @@ CHANNEL_OBFUSCATED = 1 << 17
 class Capabilities:
     """IDENTIFY ``capabilities`` bits.
 
-    ``WEB`` is what the web client sends. ``DEFAULT`` is ``WEB`` without the
-    CHANNEL_OBFUSCATION bit. That bit opts a client into channel obfuscation, but
-    since 2026-11-16 Discord obfuscates channels the account cannot view whether
-    or not it is set, so clearing it does not bring back real names: READY and
-    channel dispatches still carry ``___hidden___`` with the CHANNEL_OBFUSCATED
-    channel flag for those channels.
+    ``WEB`` is what the web client sends, as is. Discord obfuscates channels the
+    account cannot view whether or not CHANNEL_OBFUSCATION is set, so READY and
+    channel dispatches carry ``___hidden___`` with the CHANNEL_OBFUSCATED channel
+    flag for those channels. Detect them by that flag.
     """
 
     LAZY_USER_NOTES = 1 << 0
@@ -226,7 +224,6 @@ class Capabilities:
     CHANNEL_OBFUSCATION = 1 << 15
 
     WEB = 1767421
-    DEFAULT = WEB & ~CHANNEL_OBFUSCATION  # 1734653
 
 
 API_VERSION = 9
