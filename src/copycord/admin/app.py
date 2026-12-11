@@ -1233,6 +1233,35 @@ def _token_check_proxy(token: str) -> str | None:
     return proxies[int(digest, 16) % len(proxies)]
 
 
+def _client_proxies_enabled() -> bool:
+    """Whether the client role runs behind proxies (db config ENABLE_CLIENT_PROXIES)."""
+    return (db.get_config("ENABLE_CLIENT_PROXIES", "") or "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+    )
+
+
+def _client_token_proxy(token: str) -> str | None:
+    """The proxy an admin-side check of the CLIENT_TOKEN goes through, matching the client role.
+
+    None when client proxies are off or proxies.txt is empty. Otherwise the first starred
+    proxy still in proxies.txt, else the stable per-token pick, so the check never leaves
+    from the server's own address while the client role is behind a proxy.
+    """
+    if not _client_proxies_enabled():
+        return None
+    proxies = _user_token_proxies()
+    if not proxies:
+        return None
+    available = set(proxies)
+    for fav in _get_favorite_proxies():
+        url = _normalise_proxy_url(fav)
+        if url and url in available:
+            return url
+    return _token_check_proxy(token)
+
+
 def _proxies_required_response() -> JSONResponse:
     return JSONResponse({"ok": False, "error": PROXIES_REQUIRED_ERROR}, status_code=400)
 
@@ -4081,13 +4110,7 @@ async def api_server_proxies_get():
             lines = [l.strip() for l in text.splitlines() if l.strip()]
         else:
             lines = []
-        enabled = (
-            db.get_config("ENABLE_CLIENT_PROXIES", "") or ""
-        ).strip().lower() in (
-            "1",
-            "true",
-            "yes",
-        )
+        enabled = _client_proxies_enabled()
         interval_raw = (db.get_config("PROXY_ROTATION_INTERVAL", "") or "").strip()
         try:
             rotation_interval = int(interval_raw) if interval_raw else 0
