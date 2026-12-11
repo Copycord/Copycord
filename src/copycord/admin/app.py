@@ -101,6 +101,7 @@ from copycord.common.selfbot_headers import (
     refresh_build_info as _refresh_build_info,
 )
 from copycord.common.exit_timezone import timezone_for as _exit_timezone_for
+from copycord.common import wire_probe
 import copycord.admin.tasks  # noqa: F401  task types register at import
 from copycord.admin import scraper_tokens
 from copycord.admin.tasks import backfill as task_backfill
@@ -845,24 +846,32 @@ async def _check_client_token_valid(raw_token: str) -> bool:
         _client_token_route(token)[1],
     )
 
-    def _done(result: str) -> None:
+    ip_before = ip_after = "not measured"
+
+    async def _done(result: str) -> None:
         try:
             zone = _exit_timezone_for(token)
         except Exception:
             zone = "unresolved"
+        if http is not None:
+            nonlocal ip_after
+            ip_after = await wire_probe.echo_exit_ip(proxy)
         LOGGER.info(
             "[route] CLIENT_TOKEN check done | trigger=%s token=%s via=%s result=%s took=%.2fs "
-            "exit_timezone_header=%s",
+            "exit_timezone_header=%s exit_ip_before=%s exit_ip_after=%s",
             route_var.get(),
             _redact_token(token),
             _mask_proxy(proxy) if proxy else "direct (server address)",
             result,
             time.monotonic() - started,
             zone,
+            ip_before,
+            ip_after,
         )
 
     try:
         http = HTTPClient(token, proxy=proxy, max_retries=1)
+        ip_before = await wire_probe.echo_exit_ip(proxy)
         user = await asyncio.wait_for(http.login(), timeout=30)
         is_bot = None
         body_preview: Any = "<non-json or parse-failed>"
@@ -889,13 +898,13 @@ async def _check_client_token_valid(raw_token: str) -> bool:
                 "_check_client_token_valid | token looks like a bot token; rejecting for CLIENT_TOKEN use"
             )
 
-        _done(f"ok={ok} bot={is_bot}")
+        await _done(f"ok={ok} bot={is_bot}")
         return ok
     except SelfLoginFailure:
         LOGGER.debug(
             "_check_client_token_valid | status=401 ok=False token=%s", _redact_token(token)
         )
-        _done("HTTP 401, Discord rejected the token")
+        await _done("HTTP 401, Discord rejected the token")
         return False
     except SelfHTTPException as e:
         LOGGER.warning(
@@ -903,7 +912,7 @@ async def _check_client_token_valid(raw_token: str) -> bool:
             e.status,
             _redact_token(token),
         )
-        _done(f"HTTP {e.status}")
+        await _done(f"HTTP {e.status}")
         return False
     except Exception as e:
         LOGGER.warning(
@@ -911,7 +920,7 @@ async def _check_client_token_valid(raw_token: str) -> bool:
             repr(e),
             _redact_token(token),
         )
-        _done(f"exception {type(e).__name__}")
+        await _done(f"exception {type(e).__name__}")
         return False
     finally:
         if http is not None:

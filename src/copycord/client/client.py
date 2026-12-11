@@ -765,7 +765,9 @@ class ClientListener:
             self.proxy_rotator.enabled,
         )
         self._record_wire("READY")
+        asyncio.create_task(self._log_exit_ips(route))
         await self.forwarding.start()
+
         self._reload_mapped_ids()
 
         if self._proxy_rotation_task is None:
@@ -813,6 +815,19 @@ class ClientListener:
                 )
 
         asyncio.create_task(self._snapshot_all_guilds_once())
+
+    async def _log_exit_ips(self, proxy) -> None:
+        """Diagnostic: the address two anonymous requests through this proxy come from."""
+        try:
+            first = await wire_probe.echo_exit_ip(proxy)
+            second = await wire_probe.echo_exit_ip(proxy)
+            logger.info(
+                "[route] client READY exit_ips=%s,%s (the same address twice means a stable exit)",
+                first,
+                second,
+            )
+        except Exception:
+            logger.debug("[route] client exit ip echo failed", exc_info=True)
 
     def should_ignore(self, message: Message) -> bool:
         """Whether a Discord message should be ignored."""

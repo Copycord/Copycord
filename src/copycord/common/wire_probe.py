@@ -192,6 +192,41 @@ async def _probe(token: str, placeholder: str) -> tuple[dict, Optional[str]]:
     }, proxy
 
 
+ECHO_URL = "https://api.ipify.org"
+
+
+async def echo_exit_ip(proxy: Optional[str], timeout: float = 8.0) -> str:
+    """The address an anonymous request through this proxy comes from.
+
+    Diagnostic: no token, no account headers. Each call uses a fresh curl_cffi
+    session, so it opens a new connection through the proxy and shows a
+    gateway that hands out a different exit address per connection. Returns the
+    address or a short failure reason. Never raises.
+    """
+    session = None
+    try:
+        if sh._CurlAsyncSession is None:
+            return "failed (curl_cffi missing)"
+        session = sh._CurlAsyncSession(impersonate=sh.TLS_IMPERSONATE)
+        resp = await asyncio.wait_for(
+            session.get(ECHO_URL, timeout=timeout, proxy=proxy), timeout + 2.0
+        )
+        text = (getattr(resp, "text", "") or "").strip()
+        if getattr(resp, "status_code", 0) == 200 and 0 < len(text) <= 64:
+            return text
+        return f"HTTP {getattr(resp, 'status_code', '?')}"
+    except Exception as e:
+        return f"failed ({type(e).__name__})"
+    finally:
+        if session is not None:
+            try:
+                closing = session.close()
+                if asyncio.iscoroutine(closing):
+                    await closing
+            except Exception:
+                pass
+
+
 async def probe_wire(token: str) -> dict:
     """Send one request as this token would and report what arrived. Never raises."""
     placeholder = _placeholder(token)
