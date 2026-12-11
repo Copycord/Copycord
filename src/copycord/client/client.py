@@ -758,6 +758,12 @@ class ClientListener:
         wire_probe.schedule_connect_record(getattr(self.bot, "token", None), event=event)
 
     async def on_ready(self):
+        route = getattr(self.bot, "proxy", None)
+        logger.info(
+            "[route] client READY | gateway and REST via=%s client proxies enabled=%s",
+            _mask_proxy_url(route) if route else "direct (server address)",
+            self.proxy_rotator.enabled,
+        )
         self._record_wire("READY")
         await self.forwarding.start()
         self._reload_mapped_ids()

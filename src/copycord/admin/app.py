@@ -97,8 +97,10 @@ from copycord.selfclient.errors import (
 )
 from copycord.selfclient.http import HTTPClient, rate_limit_state
 from copycord.common.selfbot_headers import (
+    _mask_proxy_for_log as _mask_proxy,
     refresh_build_info as _refresh_build_info,
 )
+from copycord.common.exit_timezone import timezone_for as _exit_timezone_for
 import copycord.admin.tasks  # noqa: F401  task types register at import
 from copycord.admin import scraper_tokens
 from copycord.admin.tasks import backfill as task_backfill
@@ -833,8 +835,34 @@ async def _check_client_token_valid(raw_token: str) -> bool:
         return False
 
     http = None
+    proxy = _client_token_proxy(token)
+    started = time.monotonic()
+    LOGGER.info(
+        "[route] CLIENT_TOKEN check start | trigger=%s token=%s via=%s | %s",
+        route_var.get(),
+        _redact_token(token),
+        _mask_proxy(proxy) if proxy else "direct (server address)",
+        _client_token_route(token)[1],
+    )
+
+    def _done(result: str) -> None:
+        try:
+            zone = _exit_timezone_for(token)
+        except Exception:
+            zone = "unresolved"
+        LOGGER.info(
+            "[route] CLIENT_TOKEN check done | trigger=%s token=%s via=%s result=%s took=%.2fs "
+            "exit_timezone_header=%s",
+            route_var.get(),
+            _redact_token(token),
+            _mask_proxy(proxy) if proxy else "direct (server address)",
+            result,
+            time.monotonic() - started,
+            zone,
+        )
+
     try:
-        http = HTTPClient(token, proxy=_client_token_proxy(token), max_retries=1)
+        http = HTTPClient(token, proxy=proxy, max_retries=1)
         user = await asyncio.wait_for(http.login(), timeout=30)
         is_bot = None
         body_preview: Any = "<non-json or parse-failed>"
@@ -861,11 +889,13 @@ async def _check_client_token_valid(raw_token: str) -> bool:
                 "_check_client_token_valid | token looks like a bot token; rejecting for CLIENT_TOKEN use"
             )
 
+        _done(f"ok={ok} bot={is_bot}")
         return ok
     except SelfLoginFailure:
         LOGGER.debug(
             "_check_client_token_valid | status=401 ok=False token=%s", _redact_token(token)
         )
+        _done("HTTP 401, Discord rejected the token")
         return False
     except SelfHTTPException as e:
         LOGGER.warning(
@@ -873,6 +903,7 @@ async def _check_client_token_valid(raw_token: str) -> bool:
             e.status,
             _redact_token(token),
         )
+        _done(f"HTTP {e.status}")
         return False
     except Exception as e:
         LOGGER.warning(
@@ -880,6 +911,7 @@ async def _check_client_token_valid(raw_token: str) -> bool:
             repr(e),
             _redact_token(token),
         )
+        _done(f"exception {type(e).__name__}")
         return False
     finally:
         if http is not None:
@@ -1248,6 +1280,21 @@ def _client_proxies_enabled() -> bool:
     )
 
 
+def _client_token_route(token: str) -> tuple[str | None, str]:
+    """(proxy, why) for an admin-side CLIENT_TOKEN check; why is for the log."""
+    if not _client_proxies_enabled():
+        return None, "direct: client proxies (ENABLE_CLIENT_PROXIES) are off"
+    proxies = _user_token_proxies()
+    if not proxies:
+        return None, "direct: client proxies are on but proxies.txt has no usable proxy"
+    available = set(proxies)
+    for fav in _get_favorite_proxies():
+        url = _normalise_proxy_url(fav)
+        if url and url in available:
+            return url, f"proxy: first starred proxy of {len(proxies)} in proxies.txt"
+    return _token_check_proxy(token), f"proxy: stable per-token pick of {len(proxies)}"
+
+
 def _client_token_proxy(token: str) -> str | None:
     """The proxy an admin-side check of the CLIENT_TOKEN goes through, matching the client role.
 
@@ -1255,17 +1302,7 @@ def _client_token_proxy(token: str) -> str | None:
     proxy still in proxies.txt, else the stable per-token pick, so the check never leaves
     from the server's own address while the client role is behind a proxy.
     """
-    if not _client_proxies_enabled():
-        return None
-    proxies = _user_token_proxies()
-    if not proxies:
-        return None
-    available = set(proxies)
-    for fav in _get_favorite_proxies():
-        url = _normalise_proxy_url(fav)
-        if url and url in available:
-            return url
-    return _token_check_proxy(token)
+    return _client_token_route(token)[0]
 
 
 def _proxies_required_response() -> JSONResponse:
