@@ -95,7 +95,7 @@ from copycord.selfclient.errors import (
     LoginFailure as SelfLoginFailure,
     RateLimited as SelfRateLimited,
 )
-from copycord.selfclient.http import HTTPClient
+from copycord.selfclient.http import HTTPClient, rate_limit_state
 from copycord.common.selfbot_headers import (
     build_headers as _selfbot_headers,
     refresh_build_info as _refresh_build_info,
@@ -1030,24 +1030,6 @@ def _token_key(token: str) -> str:
     return hashlib.sha256((token or "").encode("utf-8")).hexdigest()[:24]
 
 
-def _rate_limit_wait(resp, body: Any = None) -> float:
-    """Seconds until Discord accepts this route again, from the 429 body or the headers."""
-    waits: list[float] = []
-    if isinstance(body, dict):
-        try:
-            waits.append(float(body.get("retry_after")))
-        except Exception:
-            pass
-    hdrs = getattr(resp, "headers", None) or {}
-    for name in ("Retry-After", "X-RateLimit-Reset-After"):
-        try:
-            waits.append(float(hdrs.get(name)))
-        except Exception:
-            pass
-    waits = [w for w in waits if w >= 0]
-    return max(waits) if waits else 1.0
-
-
 def _user_guilds_invalidate(token: str | None = None) -> None:
     if token is None:
         _user_guilds_cache.clear()
@@ -1058,66 +1040,75 @@ def _user_guilds_invalidate(token: str | None = None) -> None:
     _user_guilds_blocked_until.pop(key, None)
 
 
+def _is_client_token(token: str) -> bool:
+    client = (db.get_config("CLIENT_TOKEN", "") or "").strip()
+    return bool(client) and client == (token or "").strip()
+
+
+def _note_guilds_bucket(http: Any, key: str) -> None:
+    """Block the token's guild list until the client's own bucket bookkeeping says it reopens."""
+    try:
+        _, bucket_reset, global_reset = rate_limit_state(http)
+        reopen = max([global_reset, *bucket_reset.values()])
+    except Exception:
+        return
+    wait = reopen - time.monotonic()
+    if wait > 0:
+        _user_guilds_blocked_until[key] = time.monotonic() + wait
+
+
 async def _fetch_user_guilds(token: str, key: str, *, proxy: str | None = None) -> list[dict]:
     """Page /users/@me/guilds once. On 429 serve the cached list if any, else wait once when short.
 
-    ``proxy``: a sending token's check goes through it, never from this address.
+    Goes out through curl_cffi impersonating Chrome, like every other call as this account.
+    ``proxy``: the proxy the token's own traffic uses (a sending token's check). With none
+    given, the CLIENT_TOKEN goes through the client role's proxy (_client_token_proxy); other
+    tokens, such as a scraper's, keep the proxy their caller chose.
     """
-    base_url = f"{DISCORD_API_BASE}/users/@me/guilds"
-    headers = _selfbot_headers(token)
-    sess = shared_session()
+    if proxy is None and _is_client_token(token):
+        # The client role's own token: same proxy as the client role, whichever caller asked.
+        proxy = _client_token_proxy(token)
+    http = HTTPClient(token, proxy=proxy, max_retries=1)
     guilds: list[dict] = []
     after = "0"
     waited = False
     try:
         while True:
-            url = f"{base_url}?limit=200&after={after}"
-            async with sess.get(url, headers=headers, timeout=15, proxy=proxy) as resp:
-                status = resp.status
-                if status == 429:
-                    try:
-                        body = await resp.json(content_type=None)
-                    except Exception:
-                        body = None
-                    wait = _rate_limit_wait(resp, body)
-                    _user_guilds_blocked_until[key] = time.monotonic() + wait
-                    LOGGER.info(
-                        "Discord /users/@me/guilds rate limited: retry_after=%.3fs global=%s token=%s",
-                        wait,
-                        bool(isinstance(body, dict) and body.get("global")),
-                        _redact_token(token),
+            try:
+                data = await http.get(
+                    "/users/@me/guilds", params={"limit": 200, "after": after}
+                )
+            except SelfRateLimited as e:
+                wait = float(e.retry_after or 0.0)
+                body = e.json
+                _user_guilds_blocked_until[key] = time.monotonic() + wait
+                LOGGER.info(
+                    "Discord /users/@me/guilds rate limited: retry_after=%.3fs global=%s token=%s",
+                    wait,
+                    bool(isinstance(body, dict) and body.get("global")),
+                    _redact_token(token),
+                )
+                cached = _user_guilds_cache.get(key)
+                if cached:
+                    return cached[1]
+                if waited or wait > USER_GUILDS_SHORT_WAIT:
+                    raise DiscordGuildsError(
+                        "discord-rate-limited", status=429, retry_after=wait
                     )
-                    cached = _user_guilds_cache.get(key)
-                    if cached:
-                        return cached[1]
-                    if waited or wait > USER_GUILDS_SHORT_WAIT:
-                        raise DiscordGuildsError(
-                            "discord-rate-limited", status=429, retry_after=wait
-                        )
-                    waited = True
-                    await asyncio.sleep(wait)
-                    continue
+                waited = True
+                await asyncio.sleep(wait)
+                continue
+            except SelfHTTPException as e:
+                LOGGER.warning(
+                    "Discord /users/@me/guilds failed: status=%s body=%s",
+                    e.status,
+                    str(e.text)[:300],
+                )
+                if e.status == 401:
+                    raise DiscordGuildsError("client-token-invalid")
+                raise DiscordGuildsError("discord-guilds-fetch-failed")
 
-                if status != 200:
-                    text = await resp.text()
-                    LOGGER.warning(
-                        "Discord /users/@me/guilds failed: status=%s body=%s",
-                        status,
-                        text[:300],
-                    )
-                    if status == 401:
-                        raise DiscordGuildsError("client-token-invalid")
-                    raise DiscordGuildsError("discord-guilds-fetch-failed")
-
-                try:
-                    data = await resp.json(content_type=None)
-                except Exception:
-                    LOGGER.exception("Failed to decode JSON from /users/@me/guilds")
-                    raise DiscordGuildsError("discord-guilds-json-error")
-
-                hdrs = getattr(resp, "headers", None) or {}
-                if str(hdrs.get("X-RateLimit-Remaining", "")) == "0":
-                    _user_guilds_blocked_until[key] = time.monotonic() + _rate_limit_wait(resp)
+            _note_guilds_bucket(http, key)
 
             if not isinstance(data, list) or not data:
                 break
@@ -1135,7 +1126,10 @@ async def _fetch_user_guilds(token: str, key: str, *, proxy: str | None = None) 
         LOGGER.warning(
             "Error calling Discord /users/@me/guilds: %s token=%s", repr(e), _redact_token(token)
         )
-        raise DiscordGuildsError("discord-guilds-error")
+        raise DiscordGuildsError("discord-guilds-fetch-failed")
+    finally:
+        with contextlib.suppress(Exception):
+            await http.close()
 
     if len(_user_guilds_cache) >= _USER_GUILDS_MAX_KEYS and key not in _user_guilds_cache:
         oldest = min(_user_guilds_cache, key=lambda k: _user_guilds_cache[k][0])
