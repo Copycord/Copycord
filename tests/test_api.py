@@ -1604,6 +1604,104 @@ class TestMappingGuildReadsThroughHTTPClient:
         assert fake.closed == 1
 
 
+class TestSelfbotIdentity:
+    """The sending-token identity lookup goes through HTTPClient behind the given proxy."""
+
+    def _install(self, monkeypatch, answer):
+        import copycord.admin.app as app_mod
+
+        fake = _PathHTTP({"/users/@me": answer})
+        monkeypatch.setattr(app_mod, "HTTPClient", fake.factory())
+
+        def _boom(token):
+            raise AssertionError("the identity lookup keeps the proxy its caller chose")
+
+        monkeypatch.setattr(app_mod, "_client_token_proxy", _boom)
+        return fake
+
+    @pytest.mark.asyncio
+    async def test_success_contract(self, monkeypatch):
+        import copycord.admin.app as app_mod
+
+        fake = self._install(
+            monkeypatch,
+            {"id": 42, "username": "tester", "discriminator": "0", "global_name": "Tess", "avatar": None},
+        )
+        ident = await app_mod._selfbot_identity("tok-send", proxy="http://send.test:5")
+        assert ident == {
+            "id": "42",
+            "username": "tester",
+            "global_name": "Tess",
+            "avatar_url": app_mod._user_avatar_url("42", None),
+        }
+        assert fake.built == [("tok-send", "http://send.test:5", 1)]
+        assert fake.calls == [("/users/@me", {})]
+        assert fake.closed == 1
+
+    @pytest.mark.asyncio
+    async def test_legacy_discriminator_is_appended(self, monkeypatch):
+        import copycord.admin.app as app_mod
+
+        self._install(monkeypatch, {"id": "7", "username": "old", "discriminator": "1234"})
+        ident = await app_mod._selfbot_identity("tok-send")
+        assert ident["username"] == "old#1234"
+        assert ident["global_name"] is None
+
+    @pytest.mark.asyncio
+    async def test_no_proxy_goes_direct(self, monkeypatch):
+        import copycord.admin.app as app_mod
+
+        fake = self._install(monkeypatch, {"id": "7", "username": "u"})
+        assert (await app_mod._selfbot_identity("tok-send"))["id"] == "7"
+        assert fake.built == [("tok-send", None, 1)]
+
+    @pytest.mark.asyncio
+    async def test_empty_token_makes_no_request(self, monkeypatch):
+        import copycord.admin.app as app_mod
+
+        fake = self._install(monkeypatch, {"id": "7"})
+        assert await app_mod._selfbot_identity("") is None
+        assert fake.built == []
+
+    @pytest.mark.asyncio
+    async def test_body_without_an_id_is_invalid(self, monkeypatch):
+        import copycord.admin.app as app_mod
+
+        fake = self._install(monkeypatch, {"username": "u"})
+        assert await app_mod._selfbot_identity("tok-send") is None
+        assert fake.closed == 1
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "failure",
+        [
+            _self_http_error(401, {"message": "401: Unauthorized"}, "/users/@me"),
+            _self_http_error(403, {"message": "locked"}, "/users/@me"),
+            _self_http_error(429, {"retry_after": 2}, "/users/@me"),
+            _undecodable_error("/users/@me"),
+            _transport_error("/users/@me"),
+            RuntimeError("curl_cffi is not installed"),
+            None,
+        ],
+    )
+    async def test_every_failure_is_none_and_closes(self, monkeypatch, failure):
+        import copycord.admin.app as app_mod
+
+        fake = self._install(monkeypatch, failure)
+        assert await app_mod._selfbot_identity("tok-send", proxy="http://send.test:5") is None
+        assert fake.closed == 1
+
+    @pytest.mark.asyncio
+    async def test_failure_never_logs_the_token(self, monkeypatch, caplog):
+        import logging
+        import copycord.admin.app as app_mod
+
+        self._install(monkeypatch, RuntimeError("boom"))
+        with caplog.at_level(logging.DEBUG):
+            assert await app_mod._selfbot_identity("tok-secret-value-1234567890") is None
+        assert "tok-secret-value-1234567890" not in caplog.text
+
+
 # Mapping save: membership checks
 
 class TestMappingSaveChecks:

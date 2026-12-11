@@ -97,7 +97,6 @@ from copycord.selfclient.errors import (
 )
 from copycord.selfclient.http import HTTPClient, rate_limit_state
 from copycord.common.selfbot_headers import (
-    build_headers as _selfbot_headers,
     refresh_build_info as _refresh_build_info,
 )
 import copycord.admin.tasks  # noqa: F401  task types register at import
@@ -1393,32 +1392,30 @@ def _store_token_identity(token_value: str, ident: dict | None) -> None:
 
 
 async def _selfbot_identity(token: str, *, proxy: str | None = None) -> dict | None:
-    """Return {"id", "username", "global_name", "avatar_url"} for a user token, or None if invalid."""
+    """Return {"id", "username", "global_name", "avatar_url"} for a user token, or None if invalid.
+
+    Asks through curl_cffi impersonating Chrome, behind ``proxy`` (the sending token's own).
+    """
     if not token:
         return None
 
-    url = f"{DISCORD_API_BASE}/users/@me"
-
-    headers = _selfbot_headers(token)
+    http = None
     try:
-        async with contextlib.nullcontext(shared_session()) as sess:
-            async with sess.get(url, headers=headers, timeout=10, proxy=proxy) as resp:
-                if resp.status != 200:
-                    return None
-                data = await resp.json()
-                uid = str(data.get("id", "") or "")
-                if not uid:
-                    return None
-                username = data.get("username") or ""
-                discriminator = str(data.get("discriminator") or "0")
-                if discriminator and discriminator not in ("0", "0000"):
-                    username = f"{username}#{discriminator}"
-                return {
-                    "id": uid,
-                    "username": username,
-                    "global_name": data.get("global_name") or None,
-                    "avatar_url": _user_avatar_url(uid, data.get("avatar")),
-                }
+        http = HTTPClient(token, proxy=proxy, max_retries=1)
+        data = await http.get("/users/@me")
+        uid = str(data.get("id", "") or "")
+        if not uid:
+            return None
+        username = data.get("username") or ""
+        discriminator = str(data.get("discriminator") or "0")
+        if discriminator and discriminator not in ("0", "0000"):
+            username = f"{username}#{discriminator}"
+        return {
+            "id": uid,
+            "username": username,
+            "global_name": data.get("global_name") or None,
+            "avatar_url": _user_avatar_url(uid, data.get("avatar")),
+        }
     except Exception as e:
         LOGGER.debug(
             "_selfbot_identity | exception=%s token=%s",
@@ -1426,6 +1423,10 @@ async def _selfbot_identity(token: str, *, proxy: str | None = None) -> dict | N
             _redact_token(token),
         )
         return None
+    finally:
+        if http is not None:
+            with contextlib.suppress(Exception):
+                await http.close()
 
 
 async def _bot_in_guild(server_token: str, guild_id: int) -> bool:
