@@ -12,10 +12,9 @@ from __future__ import annotations
 import re
 from typing import Dict, List, Optional
 from datetime import datetime, timezone
-import aiohttp
 
-from copycord.common.selfbot_headers import build_headers
 from copycord.selfclient import Client
+from copycord.selfclient.errors import HTTPException as SelfHTTPException
 from copycord.selfclient.models import Member, Message
 
 
@@ -478,34 +477,31 @@ class Snapshot:
                 if not chan_id or not msg_id:
                     return None
 
+                # bot.http is the client role's own selfclient HTTPClient: same curl_cffi
+                # Chrome session, same proxy and rate-limit buckets as every other call.
                 http = getattr(bot, "http", None)
-                token = getattr(http, "token", None)
-                if not token:
+                if http is None:
                     if logger:
                         logger.debug(
-                            "[forward-snapshot] no token on bot.http; skipping fallback"
+                            "[forward-snapshot] no http client on bot; skipping fallback"
                         )
                     return None
 
-                headers = build_headers(token)
-
-                around_url = (
-                    f"https://discord.com/api/v9/channels/{chan_id}/messages"
-                    f"?around={msg_id}&limit=1"
-                )
+                path = f"/channels/{chan_id}/messages"
                 try:
-                    async with aiohttp.ClientSession() as sess:
-                        async with sess.get(around_url, headers=headers) as resp:
-                            if resp.status == 200:
-                                around = await resp.json()
-                            else:
-                                around = None
-                                if logger:
-                                    logger.debug(
-                                        "[forward-snapshot] GET %s -> %s",
-                                        around_url,
-                                        resp.status,
-                                    )
+                    try:
+                        around = await http.get(
+                            path, params={"around": msg_id, "limit": 1}
+                        )
+                    except SelfHTTPException as e:
+                        around = None
+                        if logger:
+                            logger.debug(
+                                "[forward-snapshot] GET %s?around=%s&limit=1 -> %s",
+                                path,
+                                msg_id,
+                                e.status,
+                            )
                     for m in around or []:
                         try:
                             if int(m.get("id", 0)) != msg_id:
@@ -521,17 +517,17 @@ class Snapshot:
                     if logger:
                         logger.debug("[forward-snapshot] around fetch error: %r", e)
 
-                url = f"https://discord.com/api/v9/channels/{chan_id}/messages?limit={int(limit)}"
-
-                async with aiohttp.ClientSession() as sess:
-                    async with sess.get(url, headers=headers) as resp:
-                        if resp.status != 200:
-                            if logger:
-                                logger.debug(
-                                    "[forward-snapshot] GET %s -> %s", url, resp.status
-                                )
-                            return None
-                        data = await resp.json()
+                try:
+                    data = await http.get(path, params={"limit": int(limit)})
+                except SelfHTTPException as e:
+                    if logger:
+                        logger.debug(
+                            "[forward-snapshot] GET %s?limit=%s -> %s",
+                            path,
+                            int(limit),
+                            e.status,
+                        )
+                    return None
 
                 target = None
                 for m in data or []:
