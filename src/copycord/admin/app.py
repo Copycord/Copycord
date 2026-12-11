@@ -90,6 +90,12 @@ from copycord.common.common_helpers import (
     discord_urls_from_config,
     is_discord_webhook_url,
 )
+from copycord.selfclient.errors import (
+    HTTPException as SelfHTTPException,
+    LoginFailure as SelfLoginFailure,
+    RateLimited as SelfRateLimited,
+)
+from copycord.selfclient.http import HTTPClient
 from copycord.common.selfbot_headers import (
     build_headers as _selfbot_headers,
     refresh_build_info as _refresh_build_info,
@@ -817,55 +823,58 @@ DISCORD_API_BASE = "https://discord.com/api/v9"
 
 
 async def _check_client_token_valid(raw_token: str) -> bool:
-    """Return True if CLIENT_TOKEN is a valid user session (bot tokens are rejected)."""
+    """Return True if CLIENT_TOKEN is a valid user session (bot tokens are rejected).
+
+    Asks Discord the way the client role does: curl_cffi impersonating Chrome, through the
+    client role's proxy when it runs behind one.
+    """
     token = (raw_token or "").strip()
     if not token:
         LOGGER.debug("_check_client_token_valid | no token provided")
         return False
 
-    url = f"{DISCORD_API_BASE}/users/@me"
-    # A bare User-Agent can 401 even a valid user token, so send the sender's headers.
-    headers = _selfbot_headers(token)
-
+    http = None
     try:
-        async with contextlib.nullcontext(shared_session()) as sess:
-            async with sess.get(url, headers=headers, timeout=10) as resp:
-                body_preview = None
-                is_bot = None
-                uid = None
-                uname = None
+        http = HTTPClient(token, proxy=_client_token_proxy(token), max_retries=1)
+        user = await asyncio.wait_for(http.login(), timeout=30)
+        is_bot = None
+        body_preview: Any = "<non-json or parse-failed>"
+        if isinstance(user, dict):
+            is_bot = bool(user.get("bot", False))
+            body_preview = {
+                "id": user.get("id"),
+                "username": user.get("username"),
+                "bot": is_bot,
+                "keys": list(user.keys())[:10],
+            }
+        ok = isinstance(user, dict) and not is_bot
 
-                try:
-                    j = await resp.json()
-                    uid = j.get("id")
-                    uname = j.get("username")
-                    is_bot = bool(j.get("bot", False))
-                    body_preview = {
-                        "id": uid,
-                        "username": uname,
-                        "bot": is_bot,
-                        "keys": list(j.keys())[:10],
-                    }
-                except Exception:
-                    body_preview = "<non-json or parse-failed>"
+        LOGGER.debug(
+            "_check_client_token_valid | status=200 ok=%s token=%s is_bot=%s body_preview=%s",
+            ok,
+            _redact_token(token),
+            is_bot,
+            body_preview,
+        )
 
-                ok = (resp.status == 200) and not is_bot
+        if is_bot:
+            LOGGER.warning(
+                "_check_client_token_valid | token looks like a bot token; rejecting for CLIENT_TOKEN use"
+            )
 
-                LOGGER.debug(
-                    "_check_client_token_valid | status=%s ok=%s token=%s is_bot=%s body_preview=%s",
-                    resp.status,
-                    ok,
-                    _redact_token(token),
-                    is_bot,
-                    body_preview,
-                )
-
-                if resp.status == 200 and is_bot:
-                    LOGGER.warning(
-                        "_check_client_token_valid | token looks like a bot token; rejecting for CLIENT_TOKEN use"
-                    )
-
-                return ok
+        return ok
+    except SelfLoginFailure:
+        LOGGER.debug(
+            "_check_client_token_valid | status=401 ok=False token=%s", _redact_token(token)
+        )
+        return False
+    except SelfHTTPException as e:
+        LOGGER.warning(
+            "_check_client_token_valid | status=%s ok=False token=%s",
+            e.status,
+            _redact_token(token),
+        )
+        return False
     except Exception as e:
         LOGGER.warning(
             "_check_client_token_valid | exception=%s token=%s",
@@ -873,6 +882,10 @@ async def _check_client_token_valid(raw_token: str) -> bool:
             _redact_token(token),
         )
         return False
+    finally:
+        if http is not None:
+            with contextlib.suppress(Exception):
+                await http.close()
 
 
 async def _check_server_token_valid(bot_token: str) -> tuple[bool, Optional[str]]:
