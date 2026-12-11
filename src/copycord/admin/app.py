@@ -90,8 +90,13 @@ from copycord.common.common_helpers import (
     discord_urls_from_config,
     is_discord_webhook_url,
 )
+from copycord.selfclient.errors import (
+    HTTPException as SelfHTTPException,
+    LoginFailure as SelfLoginFailure,
+    RateLimited as SelfRateLimited,
+)
+from copycord.selfclient.http import HTTPClient, rate_limit_state
 from copycord.common.selfbot_headers import (
-    build_headers as _selfbot_headers,
     refresh_build_info as _refresh_build_info,
 )
 import copycord.admin.tasks  # noqa: F401  task types register at import
@@ -817,55 +822,58 @@ DISCORD_API_BASE = "https://discord.com/api/v9"
 
 
 async def _check_client_token_valid(raw_token: str) -> bool:
-    """Return True if CLIENT_TOKEN is a valid user session (bot tokens are rejected)."""
+    """Return True if CLIENT_TOKEN is a valid user session (bot tokens are rejected).
+
+    Asks Discord the way the client role does: curl_cffi impersonating Chrome, through the
+    client role's proxy when it runs behind one.
+    """
     token = (raw_token or "").strip()
     if not token:
         LOGGER.debug("_check_client_token_valid | no token provided")
         return False
 
-    url = f"{DISCORD_API_BASE}/users/@me"
-    # A bare User-Agent can 401 even a valid user token, so send the sender's headers.
-    headers = _selfbot_headers(token)
-
+    http = None
     try:
-        async with contextlib.nullcontext(shared_session()) as sess:
-            async with sess.get(url, headers=headers, timeout=10) as resp:
-                body_preview = None
-                is_bot = None
-                uid = None
-                uname = None
+        http = HTTPClient(token, proxy=_client_token_proxy(token), max_retries=1)
+        user = await asyncio.wait_for(http.login(), timeout=30)
+        is_bot = None
+        body_preview: Any = "<non-json or parse-failed>"
+        if isinstance(user, dict):
+            is_bot = bool(user.get("bot", False))
+            body_preview = {
+                "id": user.get("id"),
+                "username": user.get("username"),
+                "bot": is_bot,
+                "keys": list(user.keys())[:10],
+            }
+        ok = isinstance(user, dict) and not is_bot
 
-                try:
-                    j = await resp.json()
-                    uid = j.get("id")
-                    uname = j.get("username")
-                    is_bot = bool(j.get("bot", False))
-                    body_preview = {
-                        "id": uid,
-                        "username": uname,
-                        "bot": is_bot,
-                        "keys": list(j.keys())[:10],
-                    }
-                except Exception:
-                    body_preview = "<non-json or parse-failed>"
+        LOGGER.debug(
+            "_check_client_token_valid | status=200 ok=%s token=%s is_bot=%s body_preview=%s",
+            ok,
+            _redact_token(token),
+            is_bot,
+            body_preview,
+        )
 
-                ok = (resp.status == 200) and not is_bot
+        if is_bot:
+            LOGGER.warning(
+                "_check_client_token_valid | token looks like a bot token; rejecting for CLIENT_TOKEN use"
+            )
 
-                LOGGER.debug(
-                    "_check_client_token_valid | status=%s ok=%s token=%s is_bot=%s body_preview=%s",
-                    resp.status,
-                    ok,
-                    _redact_token(token),
-                    is_bot,
-                    body_preview,
-                )
-
-                if resp.status == 200 and is_bot:
-                    LOGGER.warning(
-                        "_check_client_token_valid | token looks like a bot token; rejecting for CLIENT_TOKEN use"
-                    )
-
-                return ok
+        return ok
+    except SelfLoginFailure:
+        LOGGER.debug(
+            "_check_client_token_valid | status=401 ok=False token=%s", _redact_token(token)
+        )
+        return False
+    except SelfHTTPException as e:
+        LOGGER.warning(
+            "_check_client_token_valid | status=%s ok=False token=%s",
+            e.status,
+            _redact_token(token),
+        )
+        return False
     except Exception as e:
         LOGGER.warning(
             "_check_client_token_valid | exception=%s token=%s",
@@ -873,6 +881,10 @@ async def _check_client_token_valid(raw_token: str) -> bool:
             _redact_token(token),
         )
         return False
+    finally:
+        if http is not None:
+            with contextlib.suppress(Exception):
+                await http.close()
 
 
 async def _check_server_token_valid(bot_token: str) -> tuple[bool, Optional[str]]:
@@ -1017,24 +1029,6 @@ def _token_key(token: str) -> str:
     return hashlib.sha256((token or "").encode("utf-8")).hexdigest()[:24]
 
 
-def _rate_limit_wait(resp, body: Any = None) -> float:
-    """Seconds until Discord accepts this route again, from the 429 body or the headers."""
-    waits: list[float] = []
-    if isinstance(body, dict):
-        try:
-            waits.append(float(body.get("retry_after")))
-        except Exception:
-            pass
-    hdrs = getattr(resp, "headers", None) or {}
-    for name in ("Retry-After", "X-RateLimit-Reset-After"):
-        try:
-            waits.append(float(hdrs.get(name)))
-        except Exception:
-            pass
-    waits = [w for w in waits if w >= 0]
-    return max(waits) if waits else 1.0
-
-
 def _user_guilds_invalidate(token: str | None = None) -> None:
     if token is None:
         _user_guilds_cache.clear()
@@ -1045,66 +1039,75 @@ def _user_guilds_invalidate(token: str | None = None) -> None:
     _user_guilds_blocked_until.pop(key, None)
 
 
+def _is_client_token(token: str) -> bool:
+    client = (db.get_config("CLIENT_TOKEN", "") or "").strip()
+    return bool(client) and client == (token or "").strip()
+
+
+def _note_guilds_bucket(http: Any, key: str) -> None:
+    """Block the token's guild list until the client's own bucket bookkeeping says it reopens."""
+    try:
+        _, bucket_reset, global_reset = rate_limit_state(http)
+        reopen = max([global_reset, *bucket_reset.values()])
+    except Exception:
+        return
+    wait = reopen - time.monotonic()
+    if wait > 0:
+        _user_guilds_blocked_until[key] = time.monotonic() + wait
+
+
 async def _fetch_user_guilds(token: str, key: str, *, proxy: str | None = None) -> list[dict]:
     """Page /users/@me/guilds once. On 429 serve the cached list if any, else wait once when short.
 
-    ``proxy``: a sending token's check goes through it, never from this address.
+    Goes out through curl_cffi impersonating Chrome, like every other call as this account.
+    ``proxy``: the proxy the token's own traffic uses (a sending token's check). With none
+    given, the CLIENT_TOKEN goes through the client role's proxy (_client_token_proxy); other
+    tokens, such as a scraper's, keep the proxy their caller chose.
     """
-    base_url = f"{DISCORD_API_BASE}/users/@me/guilds"
-    headers = _selfbot_headers(token)
-    sess = shared_session()
+    if proxy is None and _is_client_token(token):
+        # The client role's own token: same proxy as the client role, whichever caller asked.
+        proxy = _client_token_proxy(token)
+    http = HTTPClient(token, proxy=proxy, max_retries=1)
     guilds: list[dict] = []
     after = "0"
     waited = False
     try:
         while True:
-            url = f"{base_url}?limit=200&after={after}"
-            async with sess.get(url, headers=headers, timeout=15, proxy=proxy) as resp:
-                status = resp.status
-                if status == 429:
-                    try:
-                        body = await resp.json(content_type=None)
-                    except Exception:
-                        body = None
-                    wait = _rate_limit_wait(resp, body)
-                    _user_guilds_blocked_until[key] = time.monotonic() + wait
-                    LOGGER.info(
-                        "Discord /users/@me/guilds rate limited: retry_after=%.3fs global=%s token=%s",
-                        wait,
-                        bool(isinstance(body, dict) and body.get("global")),
-                        _redact_token(token),
+            try:
+                data = await http.get(
+                    "/users/@me/guilds", params={"limit": 200, "after": after}
+                )
+            except SelfRateLimited as e:
+                wait = float(e.retry_after or 0.0)
+                body = e.json
+                _user_guilds_blocked_until[key] = time.monotonic() + wait
+                LOGGER.info(
+                    "Discord /users/@me/guilds rate limited: retry_after=%.3fs global=%s token=%s",
+                    wait,
+                    bool(isinstance(body, dict) and body.get("global")),
+                    _redact_token(token),
+                )
+                cached = _user_guilds_cache.get(key)
+                if cached:
+                    return cached[1]
+                if waited or wait > USER_GUILDS_SHORT_WAIT:
+                    raise DiscordGuildsError(
+                        "discord-rate-limited", status=429, retry_after=wait
                     )
-                    cached = _user_guilds_cache.get(key)
-                    if cached:
-                        return cached[1]
-                    if waited or wait > USER_GUILDS_SHORT_WAIT:
-                        raise DiscordGuildsError(
-                            "discord-rate-limited", status=429, retry_after=wait
-                        )
-                    waited = True
-                    await asyncio.sleep(wait)
-                    continue
+                waited = True
+                await asyncio.sleep(wait)
+                continue
+            except SelfHTTPException as e:
+                LOGGER.warning(
+                    "Discord /users/@me/guilds failed: status=%s body=%s",
+                    e.status,
+                    str(e.text)[:300],
+                )
+                if e.status == 401:
+                    raise DiscordGuildsError("client-token-invalid")
+                raise DiscordGuildsError("discord-guilds-fetch-failed")
 
-                if status != 200:
-                    text = await resp.text()
-                    LOGGER.warning(
-                        "Discord /users/@me/guilds failed: status=%s body=%s",
-                        status,
-                        text[:300],
-                    )
-                    if status == 401:
-                        raise DiscordGuildsError("client-token-invalid")
-                    raise DiscordGuildsError("discord-guilds-fetch-failed")
-
-                try:
-                    data = await resp.json(content_type=None)
-                except Exception:
-                    LOGGER.exception("Failed to decode JSON from /users/@me/guilds")
-                    raise DiscordGuildsError("discord-guilds-json-error")
-
-                hdrs = getattr(resp, "headers", None) or {}
-                if str(hdrs.get("X-RateLimit-Remaining", "")) == "0":
-                    _user_guilds_blocked_until[key] = time.monotonic() + _rate_limit_wait(resp)
+            _note_guilds_bucket(http, key)
 
             if not isinstance(data, list) or not data:
                 break
@@ -1122,7 +1125,10 @@ async def _fetch_user_guilds(token: str, key: str, *, proxy: str | None = None) 
         LOGGER.warning(
             "Error calling Discord /users/@me/guilds: %s token=%s", repr(e), _redact_token(token)
         )
-        raise DiscordGuildsError("discord-guilds-error")
+        raise DiscordGuildsError("discord-guilds-fetch-failed")
+    finally:
+        with contextlib.suppress(Exception):
+            await http.close()
 
     if len(_user_guilds_cache) >= _USER_GUILDS_MAX_KEYS and key not in _user_guilds_cache:
         oldest = min(_user_guilds_cache, key=lambda k: _user_guilds_cache[k][0])
@@ -1231,6 +1237,35 @@ def _token_check_proxy(token: str) -> str | None:
         return None
     digest = hashlib.sha1(token.encode("utf-8")).hexdigest()
     return proxies[int(digest, 16) % len(proxies)]
+
+
+def _client_proxies_enabled() -> bool:
+    """Whether the client role runs behind proxies (db config ENABLE_CLIENT_PROXIES)."""
+    return (db.get_config("ENABLE_CLIENT_PROXIES", "") or "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+    )
+
+
+def _client_token_proxy(token: str) -> str | None:
+    """The proxy an admin-side check of the CLIENT_TOKEN goes through, matching the client role.
+
+    None when client proxies are off or proxies.txt is empty. Otherwise the first starred
+    proxy still in proxies.txt, else the stable per-token pick, so the check never leaves
+    from the server's own address while the client role is behind a proxy.
+    """
+    if not _client_proxies_enabled():
+        return None
+    proxies = _user_token_proxies()
+    if not proxies:
+        return None
+    available = set(proxies)
+    for fav in _get_favorite_proxies():
+        url = _normalise_proxy_url(fav)
+        if url and url in available:
+            return url
+    return _token_check_proxy(token)
 
 
 def _proxies_required_response() -> JSONResponse:
@@ -1357,32 +1392,30 @@ def _store_token_identity(token_value: str, ident: dict | None) -> None:
 
 
 async def _selfbot_identity(token: str, *, proxy: str | None = None) -> dict | None:
-    """Return {"id", "username", "global_name", "avatar_url"} for a user token, or None if invalid."""
+    """Return {"id", "username", "global_name", "avatar_url"} for a user token, or None if invalid.
+
+    Asks through curl_cffi impersonating Chrome, behind ``proxy`` (the sending token's own).
+    """
     if not token:
         return None
 
-    url = f"{DISCORD_API_BASE}/users/@me"
-
-    headers = _selfbot_headers(token)
+    http = None
     try:
-        async with contextlib.nullcontext(shared_session()) as sess:
-            async with sess.get(url, headers=headers, timeout=10, proxy=proxy) as resp:
-                if resp.status != 200:
-                    return None
-                data = await resp.json()
-                uid = str(data.get("id", "") or "")
-                if not uid:
-                    return None
-                username = data.get("username") or ""
-                discriminator = str(data.get("discriminator") or "0")
-                if discriminator and discriminator not in ("0", "0000"):
-                    username = f"{username}#{discriminator}"
-                return {
-                    "id": uid,
-                    "username": username,
-                    "global_name": data.get("global_name") or None,
-                    "avatar_url": _user_avatar_url(uid, data.get("avatar")),
-                }
+        http = HTTPClient(token, proxy=proxy, max_retries=1)
+        data = await http.get("/users/@me")
+        uid = str(data.get("id", "") or "")
+        if not uid:
+            return None
+        username = data.get("username") or ""
+        discriminator = str(data.get("discriminator") or "0")
+        if discriminator and discriminator not in ("0", "0000"):
+            username = f"{username}#{discriminator}"
+        return {
+            "id": uid,
+            "username": username,
+            "global_name": data.get("global_name") or None,
+            "avatar_url": _user_avatar_url(uid, data.get("avatar")),
+        }
     except Exception as e:
         LOGGER.debug(
             "_selfbot_identity | exception=%s token=%s",
@@ -1390,6 +1423,10 @@ async def _selfbot_identity(token: str, *, proxy: str | None = None) -> dict | N
             _redact_token(token),
         )
         return None
+    finally:
+        if http is not None:
+            with contextlib.suppress(Exception):
+                await http.close()
 
 
 async def _bot_in_guild(server_token: str, guild_id: int) -> bool:
@@ -3421,6 +3458,14 @@ async def api_toggle_mapping_status(mapping_id: str):
     )
 
 
+def _self_http_undecodable(e: Exception) -> bool:
+    """True for a 2xx answer whose body was not JSON, as opposed to a transport failure.
+
+    HTTPClient reports both as status 0; only the transport failure chains the cause.
+    """
+    return isinstance(e, SelfHTTPException) and e.status == 0 and e.__cause__ is None
+
+
 @app.get("/api/mappings/{mapping_id}/channels", response_class=JSONResponse)
 async def api_mapping_channels(mapping_id: str):
     """Fetch the categories and channels of the mapping's original guild with CLIENT_TOKEN."""
@@ -3441,40 +3486,36 @@ async def api_mapping_channels(mapping_id: str):
     if not client_token:
         raise HTTPException(status_code=400, detail="client-token-missing")
 
-    url = f"{DISCORD_API_BASE}/guilds/{orig_id}/channels"
-    headers = _selfbot_headers(client_token)
-
+    http = None
     try:
-        async with aiohttp.ClientSession() as sess:
-            async with sess.get(url, headers=headers, timeout=10) as resp:
-                text = await resp.text()
-                if resp.status != 200:
-                    LOGGER.warning(
-                        "Discord channels fetch failed for original %s: %s %s",
-                        orig_id,
-                        resp.status,
-                        text[:300],
-                    )
-                    raise HTTPException(
-                        status_code=502,
-                        detail="discord-channels-fetch-failed",
-                    )
-                try:
-                    raw_channels = json.loads(text)
-                except Exception:
-                    LOGGER.exception(
-                        "Failed to decode Discord channels JSON for original %s",
-                        orig_id,
-                    )
-                    raise HTTPException(
-                        status_code=502,
-                        detail="discord-channels-json-error",
-                    )
-    except HTTPException:
-        raise
+        http = HTTPClient(
+            client_token, proxy=_client_token_proxy(client_token), max_retries=1
+        )
+        raw_channels = await http.get(f"/guilds/{orig_id}/channels")
+    except SelfHTTPException as e:
+        if _self_http_undecodable(e):
+            LOGGER.error(
+                "Failed to decode Discord channels JSON for original %s", orig_id
+            )
+            raise HTTPException(status_code=502, detail="discord-channels-json-error")
+        if e.status == 0:
+            # The request itself failed (timeout, reset, proxy), not a Discord answer.
+            LOGGER.error("Error while calling Discord channels endpoint: %s", e)
+            raise HTTPException(status_code=502, detail="discord-channels-error")
+        LOGGER.warning(
+            "Discord channels fetch failed for original %s: %s %s",
+            orig_id,
+            e.status,
+            str(e.text)[:300],
+        )
+        raise HTTPException(status_code=502, detail="discord-channels-fetch-failed")
     except Exception:
         LOGGER.exception("Error while calling Discord channels endpoint")
         raise HTTPException(status_code=502, detail="discord-channels-error")
+    finally:
+        if http is not None:
+            with contextlib.suppress(Exception):
+                await http.close()
 
     categories: list[dict] = []
     channels: list[dict] = []
@@ -3533,21 +3574,22 @@ async def _fetch_active_threads(guild_id: int, client_token: str) -> list[dict]:
     """Currently-active threads in a guild, shaped like the channel rows.
 
     Best effort: a failure just means the picker offers none. Archived threads are not listed, since Discord pages them per channel."""
-    url = f"{DISCORD_API_BASE}/guilds/{guild_id}/threads/active"
+    http = None
     try:
-        async with aiohttp.ClientSession() as sess:
-            async with sess.get(
-                url, headers=_selfbot_headers(client_token), timeout=10
-            ) as resp:
-                if resp.status != 200:
-                    LOGGER.debug(
-                        "Active threads fetch for %s: HTTP %s", guild_id, resp.status
-                    )
-                    return []
-                payload = json.loads(await resp.text())
+        http = HTTPClient(
+            client_token, proxy=_client_token_proxy(client_token), max_retries=1
+        )
+        payload = await http.get(f"/guilds/{guild_id}/threads/active")
+    except SelfHTTPException as e:
+        LOGGER.debug("Active threads fetch for %s: HTTP %s", guild_id, e.status)
+        return []
     except Exception:
         LOGGER.debug("Active threads fetch failed for %s", guild_id, exc_info=True)
         return []
+    finally:
+        if http is not None:
+            with contextlib.suppress(Exception):
+                await http.close()
 
     out: list[dict] = []
     for th in (payload or {}).get("threads") or []:
@@ -3596,38 +3638,34 @@ async def api_mapping_roles(mapping_id: str):
     if not client_token:
         raise HTTPException(status_code=400, detail="client-token-missing")
 
-    url = f"{DISCORD_API_BASE}/guilds/{orig_id}/roles"
-    headers = _selfbot_headers(client_token)
-
+    http = None
     try:
-        async with aiohttp.ClientSession() as sess:
-            async with sess.get(url, headers=headers, timeout=10) as resp:
-                text = await resp.text()
-                if resp.status != 200:
-                    LOGGER.warning(
-                        "Discord roles fetch failed for original %s: %s %s",
-                        orig_id,
-                        resp.status,
-                        text[:300],
-                    )
-                    raise HTTPException(
-                        status_code=502,
-                        detail="discord-roles-fetch-failed",
-                    )
-                try:
-                    raw_roles = json.loads(text)
-                except Exception:
-                    LOGGER.exception(
-                        "Failed to decode Discord roles JSON for original %s", orig_id
-                    )
-                    raise HTTPException(
-                        status_code=502, detail="discord-roles-json-error"
-                    )
-    except HTTPException:
-        raise
+        http = HTTPClient(
+            client_token, proxy=_client_token_proxy(client_token), max_retries=1
+        )
+        raw_roles = await http.get(f"/guilds/{orig_id}/roles")
+    except SelfHTTPException as e:
+        if _self_http_undecodable(e):
+            LOGGER.error("Failed to decode Discord roles JSON for original %s", orig_id)
+            raise HTTPException(status_code=502, detail="discord-roles-json-error")
+        if e.status == 0:
+            # The request itself failed (timeout, reset, proxy), not a Discord answer.
+            LOGGER.error("Error while calling Discord roles endpoint: %s", e)
+            raise HTTPException(status_code=502, detail="discord-roles-error")
+        LOGGER.warning(
+            "Discord roles fetch failed for original %s: %s %s",
+            orig_id,
+            e.status,
+            str(e.text)[:300],
+        )
+        raise HTTPException(status_code=502, detail="discord-roles-fetch-failed")
     except Exception:
         LOGGER.exception("Error while calling Discord roles endpoint")
         raise HTTPException(status_code=502, detail="discord-roles-error")
+    finally:
+        if http is not None:
+            with contextlib.suppress(Exception):
+                await http.close()
 
     out_roles: list[dict] = []
     for r in raw_roles or []:
@@ -4081,13 +4119,7 @@ async def api_server_proxies_get():
             lines = [l.strip() for l in text.splitlines() if l.strip()]
         else:
             lines = []
-        enabled = (
-            db.get_config("ENABLE_CLIENT_PROXIES", "") or ""
-        ).strip().lower() in (
-            "1",
-            "true",
-            "yes",
-        )
+        enabled = _client_proxies_enabled()
         interval_raw = (db.get_config("PROXY_ROTATION_INTERVAL", "") or "").strip()
         try:
             rotation_interval = int(interval_raw) if interval_raw else 0
