@@ -1281,6 +1281,329 @@ class TestClientTokenProxy:
         assert app_mod._client_token_proxy("tok-client") == app_mod._token_check_proxy("tok-client")
 
 
+class _PathHTTP:
+    """Stands in for HTTPClient: answers each GET path from a dict (value, or exception to raise).
+
+    Records every client built (token, proxy, max_retries), every request and close() calls.
+    """
+
+    def __init__(self, answers):
+        self.answers = answers
+        self.built = []
+        self.calls = []
+        self.closed = 0
+
+    def factory(self):
+        outer = self
+
+        class _Client:
+            def __init__(self, token=None, *, proxy=None, max_retries=5, **kw):
+                outer.built.append((token, proxy, max_retries))
+
+            async def get(self, path, **kw):
+                outer.calls.append((path, dict(kw.get("params") or {})))
+                ans = outer.answers[path]
+                if isinstance(ans, BaseException):
+                    raise ans
+                return ans
+
+            async def login(self):
+                return await self.get("/users/@me")
+
+            async def close(self):
+                outer.closed += 1
+
+        return _Client
+
+
+def _self_http_error(status, body=None, path="/x"):
+    from copycord.selfclient.errors import HTTPException
+
+    return HTTPException(status, body, method="GET", path=path)
+
+
+def _undecodable_error(path="/x"):
+    """What HTTPClient raises for a 200 whose body is not JSON (no chained cause)."""
+    from copycord.selfclient.errors import HTTPException
+
+    return HTTPException(0, None, method="GET", path=path, body="<html>nope</html>")
+
+
+def _transport_error(path="/x"):
+    """What HTTPClient raises when the request itself failed (cause chained)."""
+    from copycord.selfclient.errors import HTTPException
+
+    try:
+        try:
+            raise OSError("connection reset")
+        except OSError as inner:
+            raise HTTPException(0, None, method="GET", path=path, body=repr(inner)) from inner
+    except HTTPException as e:
+        return e
+
+
+class TestMappingGuildReadsThroughHTTPClient:
+    """channels, active threads and roles of the mapping's source guild, as the client role."""
+
+    ORIG = 111
+    CHANNELS = f"/guilds/{ORIG}/channels"
+    THREADS = f"/guilds/{ORIG}/threads/active"
+    ROLES = f"/guilds/{ORIG}/roles"
+
+    def _mapping(self):
+        return db.upsert_guild_mapping(
+            mapping_id=None,
+            mapping_name="Reads",
+            original_guild_id=self.ORIG,
+            original_guild_name="",
+            original_guild_icon_url=None,
+            cloned_guild_id=222,
+            cloned_guild_name="",
+            settings=None,
+        )
+
+    def _install(self, monkeypatch, answers, token="tok-client", proxy="http://client.test:1"):
+        import copycord.admin.app as app_mod
+
+        fake = _PathHTTP(answers)
+        monkeypatch.setattr(app_mod, "HTTPClient", fake.factory())
+        monkeypatch.setattr(app_mod, "_client_token_proxy", lambda t: proxy)
+        monkeypatch.setattr(app_mod.db, "get_all_config", lambda: {"CLIENT_TOKEN": token})
+        return fake
+
+    # channels
+
+    @pytest.mark.asyncio
+    async def test_channels_success_contract_and_threads(self, client, monkeypatch):
+        fake = self._install(
+            monkeypatch,
+            {
+                self.CHANNELS: [
+                    {"id": 10, "name": "Cat", "type": 4, "position": 1},
+                    {"id": 11, "name": "general", "type": 0, "position": 2, "parent_id": 10},
+                ],
+                self.THREADS: {
+                    "threads": [{"id": 12, "name": "t", "type": 11, "parent_id": 11}]
+                },
+            },
+        )
+        resp = await client.get(f"/api/mappings/{self._mapping()}/channels")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["ok"] is True
+        assert body["categories"] == [
+            {"id": "10", "name": "Cat", "type": 4, "position": 1, "parent_id": None}
+        ]
+        assert body["channels"][0] == {
+            "id": "11", "name": "general", "type": 0, "position": 2, "parent_id": "10",
+        }
+        assert body["channels"][1]["id"] == "12"
+        assert body["channels"][1]["is_thread"] is True
+        assert body["channels"][1]["parent_name"] == "general"
+        assert [c[0] for c in fake.calls] == [self.CHANNELS, self.THREADS]
+        # Both calls: client token, client proxy, one attempt, client closed each time.
+        assert fake.built == [("tok-client", "http://client.test:1", 1)] * 2
+        assert fake.closed == 2
+
+    @pytest.mark.asyncio
+    async def test_channels_without_a_client_proxy_go_direct(self, client, monkeypatch):
+        fake = self._install(
+            monkeypatch, {self.CHANNELS: [], self.THREADS: {"threads": []}}, proxy=None
+        )
+        resp = await client.get(f"/api/mappings/{self._mapping()}/channels")
+        assert resp.status_code == 200
+        assert [b[1] for b in fake.built] == [None, None]
+
+    @pytest.mark.asyncio
+    async def test_channels_missing_token_is_400_and_makes_no_request(self, client, monkeypatch):
+        fake = self._install(monkeypatch, {}, token="  ")
+        resp = await client.get(f"/api/mappings/{self._mapping()}/channels")
+        assert resp.status_code == 400
+        assert resp.json()["detail"] == "client-token-missing"
+        assert fake.built == []
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("status", [401, 403, 404, 429, 500])
+    async def test_channels_non_200_is_502_fetch_failed(self, client, monkeypatch, status):
+        fake = self._install(
+            monkeypatch,
+            {self.CHANNELS: _self_http_error(status, {"message": "nope"}, self.CHANNELS)},
+        )
+        resp = await client.get(f"/api/mappings/{self._mapping()}/channels")
+        assert resp.status_code == 502
+        assert resp.json()["detail"] == "discord-channels-fetch-failed"
+        assert fake.closed == 1
+
+    @pytest.mark.asyncio
+    async def test_channels_non_json_answer_is_502_json_error(self, client, monkeypatch):
+        fake = self._install(monkeypatch, {self.CHANNELS: _undecodable_error(self.CHANNELS)})
+        resp = await client.get(f"/api/mappings/{self._mapping()}/channels")
+        assert resp.status_code == 502
+        assert resp.json()["detail"] == "discord-channels-json-error"
+        assert fake.closed == 1
+
+    @pytest.mark.asyncio
+    async def test_channels_transport_failure_is_502_error(self, client, monkeypatch):
+        fake = self._install(monkeypatch, {self.CHANNELS: _transport_error(self.CHANNELS)})
+        resp = await client.get(f"/api/mappings/{self._mapping()}/channels")
+        assert resp.status_code == 502
+        assert resp.json()["detail"] == "discord-channels-error"
+        assert fake.closed == 1
+
+    @pytest.mark.asyncio
+    async def test_roles_transport_failure_is_502_error(self, client, monkeypatch):
+        fake = self._install(monkeypatch, {self.ROLES: _transport_error(self.ROLES)})
+        resp = await client.get(f"/api/mappings/{self._mapping()}/roles")
+        assert resp.status_code == 502
+        assert resp.json()["detail"] == "discord-roles-error"
+        assert fake.closed == 1
+
+    @pytest.mark.asyncio
+    async def test_channels_unexpected_exception_is_502_error(self, client, monkeypatch):
+        fake = self._install(monkeypatch, {self.CHANNELS: RuntimeError("curl_cffi is not installed")})
+        resp = await client.get(f"/api/mappings/{self._mapping()}/channels")
+        assert resp.status_code == 502
+        assert resp.json()["detail"] == "discord-channels-error"
+        assert fake.closed == 1
+
+    @pytest.mark.asyncio
+    async def test_channels_failure_logs_no_token(self, client, monkeypatch, caplog):
+        import logging
+
+        self._install(
+            monkeypatch,
+            {self.CHANNELS: _self_http_error(500, {"message": "boom"}, self.CHANNELS)},
+            token="tok-secret-value-1234567890",
+        )
+        with caplog.at_level(logging.DEBUG):
+            await client.get(f"/api/mappings/{self._mapping()}/channels")
+        assert "tok-secret-value-1234567890" not in caplog.text
+
+    # active threads (best effort)
+
+    @pytest.mark.asyncio
+    async def test_active_threads_success_and_client(self, monkeypatch):
+        import copycord.admin.app as app_mod
+
+        fake = self._install(
+            monkeypatch,
+            {
+                self.THREADS: {
+                    "threads": [
+                        {"id": 5, "name": "a", "type": 11, "parent_id": 9},
+                        {"name": "no id"},
+                        {"id": 6, "type": 12},
+                    ]
+                }
+            },
+        )
+        out = await app_mod._fetch_active_threads(self.ORIG, "tok-client")
+        assert out == [
+            {"id": "5", "name": "a", "type": 11, "position": 0, "parent_id": "9", "is_thread": True},
+            {"id": "6", "name": "ID 6", "type": 12, "position": 0, "parent_id": None, "is_thread": True},
+        ]
+        assert fake.calls == [(self.THREADS, {})]
+        assert fake.built == [("tok-client", "http://client.test:1", 1)]
+        assert fake.closed == 1
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "failure",
+        [
+            _self_http_error(403, {"message": "Missing Access"}),
+            _self_http_error(429, {"retry_after": 2}),
+            _undecodable_error(),
+            _transport_error(),
+            RuntimeError("curl_cffi is not installed"),
+        ],
+    )
+    async def test_active_threads_swallow_every_failure(self, monkeypatch, failure):
+        import copycord.admin.app as app_mod
+
+        fake = self._install(monkeypatch, {self.THREADS: failure})
+        assert await app_mod._fetch_active_threads(self.ORIG, "tok-client") == []
+        assert fake.closed == 1
+
+    @pytest.mark.asyncio
+    async def test_active_threads_null_payload_is_empty(self, monkeypatch):
+        import copycord.admin.app as app_mod
+
+        self._install(monkeypatch, {self.THREADS: None})
+        assert await app_mod._fetch_active_threads(self.ORIG, "tok-client") == []
+
+    @pytest.mark.asyncio
+    async def test_channels_still_answer_when_threads_fail(self, client, monkeypatch):
+        self._install(
+            monkeypatch,
+            {
+                self.CHANNELS: [{"id": 11, "name": "general", "type": 0}],
+                self.THREADS: _self_http_error(500, {"message": "boom"}),
+            },
+        )
+        resp = await client.get(f"/api/mappings/{self._mapping()}/channels")
+        assert resp.status_code == 200
+        assert [c["id"] for c in resp.json()["channels"]] == ["11"]
+
+    # roles
+
+    @pytest.mark.asyncio
+    async def test_roles_success_contract(self, client, monkeypatch):
+        fake = self._install(
+            monkeypatch,
+            {
+                self.ROLES: [
+                    {"id": str(self.ORIG), "name": "@everyone", "position": 0},
+                    {"id": "31", "name": "Mod", "position": 3, "color": 5},
+                    {"id": "32", "name": "Member", "position": 1},
+                ]
+            },
+        )
+        resp = await client.get(f"/api/mappings/{self._mapping()}/roles")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["ok"] is True
+        assert [r["id"] for r in body["roles"]] == ["31", "32"]
+        assert fake.calls == [(self.ROLES, {})]
+        assert fake.built == [("tok-client", "http://client.test:1", 1)]
+        assert fake.closed == 1
+
+    @pytest.mark.asyncio
+    async def test_roles_missing_token_is_400_and_makes_no_request(self, client, monkeypatch):
+        fake = self._install(monkeypatch, {}, token="")
+        resp = await client.get(f"/api/mappings/{self._mapping()}/roles")
+        assert resp.status_code == 400
+        assert resp.json()["detail"] == "client-token-missing"
+        assert fake.built == []
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("status", [401, 403, 429, 500])
+    async def test_roles_non_200_is_502_fetch_failed(self, client, monkeypatch, status):
+        fake = self._install(
+            monkeypatch,
+            {self.ROLES: _self_http_error(status, {"message": "nope"}, self.ROLES)},
+        )
+        resp = await client.get(f"/api/mappings/{self._mapping()}/roles")
+        assert resp.status_code == 502
+        assert resp.json()["detail"] == "discord-roles-fetch-failed"
+        assert fake.closed == 1
+
+    @pytest.mark.asyncio
+    async def test_roles_non_json_answer_is_502_json_error(self, client, monkeypatch):
+        fake = self._install(monkeypatch, {self.ROLES: _undecodable_error(self.ROLES)})
+        resp = await client.get(f"/api/mappings/{self._mapping()}/roles")
+        assert resp.status_code == 502
+        assert resp.json()["detail"] == "discord-roles-json-error"
+        assert fake.closed == 1
+
+    @pytest.mark.asyncio
+    async def test_roles_unexpected_exception_is_502_error(self, client, monkeypatch):
+        fake = self._install(monkeypatch, {self.ROLES: RuntimeError("boom")})
+        resp = await client.get(f"/api/mappings/{self._mapping()}/roles")
+        assert resp.status_code == 502
+        assert resp.json()["detail"] == "discord-roles-error"
+        assert fake.closed == 1
+
+
 # Mapping save: membership checks
 
 class TestMappingSaveChecks:

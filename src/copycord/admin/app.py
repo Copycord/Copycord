@@ -3457,6 +3457,14 @@ async def api_toggle_mapping_status(mapping_id: str):
     )
 
 
+def _self_http_undecodable(e: Exception) -> bool:
+    """True for a 2xx answer whose body was not JSON, as opposed to a transport failure.
+
+    HTTPClient reports both as status 0; only the transport failure chains the cause.
+    """
+    return isinstance(e, SelfHTTPException) and e.status == 0 and e.__cause__ is None
+
+
 @app.get("/api/mappings/{mapping_id}/channels", response_class=JSONResponse)
 async def api_mapping_channels(mapping_id: str):
     """Fetch the categories and channels of the mapping's original guild with CLIENT_TOKEN."""
@@ -3477,40 +3485,36 @@ async def api_mapping_channels(mapping_id: str):
     if not client_token:
         raise HTTPException(status_code=400, detail="client-token-missing")
 
-    url = f"{DISCORD_API_BASE}/guilds/{orig_id}/channels"
-    headers = _selfbot_headers(client_token)
-
+    http = None
     try:
-        async with aiohttp.ClientSession() as sess:
-            async with sess.get(url, headers=headers, timeout=10) as resp:
-                text = await resp.text()
-                if resp.status != 200:
-                    LOGGER.warning(
-                        "Discord channels fetch failed for original %s: %s %s",
-                        orig_id,
-                        resp.status,
-                        text[:300],
-                    )
-                    raise HTTPException(
-                        status_code=502,
-                        detail="discord-channels-fetch-failed",
-                    )
-                try:
-                    raw_channels = json.loads(text)
-                except Exception:
-                    LOGGER.exception(
-                        "Failed to decode Discord channels JSON for original %s",
-                        orig_id,
-                    )
-                    raise HTTPException(
-                        status_code=502,
-                        detail="discord-channels-json-error",
-                    )
-    except HTTPException:
-        raise
+        http = HTTPClient(
+            client_token, proxy=_client_token_proxy(client_token), max_retries=1
+        )
+        raw_channels = await http.get(f"/guilds/{orig_id}/channels")
+    except SelfHTTPException as e:
+        if _self_http_undecodable(e):
+            LOGGER.error(
+                "Failed to decode Discord channels JSON for original %s", orig_id
+            )
+            raise HTTPException(status_code=502, detail="discord-channels-json-error")
+        if e.status == 0:
+            # The request itself failed (timeout, reset, proxy), not a Discord answer.
+            LOGGER.error("Error while calling Discord channels endpoint: %s", e)
+            raise HTTPException(status_code=502, detail="discord-channels-error")
+        LOGGER.warning(
+            "Discord channels fetch failed for original %s: %s %s",
+            orig_id,
+            e.status,
+            str(e.text)[:300],
+        )
+        raise HTTPException(status_code=502, detail="discord-channels-fetch-failed")
     except Exception:
         LOGGER.exception("Error while calling Discord channels endpoint")
         raise HTTPException(status_code=502, detail="discord-channels-error")
+    finally:
+        if http is not None:
+            with contextlib.suppress(Exception):
+                await http.close()
 
     categories: list[dict] = []
     channels: list[dict] = []
@@ -3569,21 +3573,22 @@ async def _fetch_active_threads(guild_id: int, client_token: str) -> list[dict]:
     """Currently-active threads in a guild, shaped like the channel rows.
 
     Best effort: a failure just means the picker offers none. Archived threads are not listed, since Discord pages them per channel."""
-    url = f"{DISCORD_API_BASE}/guilds/{guild_id}/threads/active"
+    http = None
     try:
-        async with aiohttp.ClientSession() as sess:
-            async with sess.get(
-                url, headers=_selfbot_headers(client_token), timeout=10
-            ) as resp:
-                if resp.status != 200:
-                    LOGGER.debug(
-                        "Active threads fetch for %s: HTTP %s", guild_id, resp.status
-                    )
-                    return []
-                payload = json.loads(await resp.text())
+        http = HTTPClient(
+            client_token, proxy=_client_token_proxy(client_token), max_retries=1
+        )
+        payload = await http.get(f"/guilds/{guild_id}/threads/active")
+    except SelfHTTPException as e:
+        LOGGER.debug("Active threads fetch for %s: HTTP %s", guild_id, e.status)
+        return []
     except Exception:
         LOGGER.debug("Active threads fetch failed for %s", guild_id, exc_info=True)
         return []
+    finally:
+        if http is not None:
+            with contextlib.suppress(Exception):
+                await http.close()
 
     out: list[dict] = []
     for th in (payload or {}).get("threads") or []:
@@ -3632,38 +3637,34 @@ async def api_mapping_roles(mapping_id: str):
     if not client_token:
         raise HTTPException(status_code=400, detail="client-token-missing")
 
-    url = f"{DISCORD_API_BASE}/guilds/{orig_id}/roles"
-    headers = _selfbot_headers(client_token)
-
+    http = None
     try:
-        async with aiohttp.ClientSession() as sess:
-            async with sess.get(url, headers=headers, timeout=10) as resp:
-                text = await resp.text()
-                if resp.status != 200:
-                    LOGGER.warning(
-                        "Discord roles fetch failed for original %s: %s %s",
-                        orig_id,
-                        resp.status,
-                        text[:300],
-                    )
-                    raise HTTPException(
-                        status_code=502,
-                        detail="discord-roles-fetch-failed",
-                    )
-                try:
-                    raw_roles = json.loads(text)
-                except Exception:
-                    LOGGER.exception(
-                        "Failed to decode Discord roles JSON for original %s", orig_id
-                    )
-                    raise HTTPException(
-                        status_code=502, detail="discord-roles-json-error"
-                    )
-    except HTTPException:
-        raise
+        http = HTTPClient(
+            client_token, proxy=_client_token_proxy(client_token), max_retries=1
+        )
+        raw_roles = await http.get(f"/guilds/{orig_id}/roles")
+    except SelfHTTPException as e:
+        if _self_http_undecodable(e):
+            LOGGER.error("Failed to decode Discord roles JSON for original %s", orig_id)
+            raise HTTPException(status_code=502, detail="discord-roles-json-error")
+        if e.status == 0:
+            # The request itself failed (timeout, reset, proxy), not a Discord answer.
+            LOGGER.error("Error while calling Discord roles endpoint: %s", e)
+            raise HTTPException(status_code=502, detail="discord-roles-error")
+        LOGGER.warning(
+            "Discord roles fetch failed for original %s: %s %s",
+            orig_id,
+            e.status,
+            str(e.text)[:300],
+        )
+        raise HTTPException(status_code=502, detail="discord-roles-fetch-failed")
     except Exception:
         LOGGER.exception("Error while calling Discord roles endpoint")
         raise HTTPException(status_code=502, detail="discord-roles-error")
+    finally:
+        if http is not None:
+            with contextlib.suppress(Exception):
+                await http.close()
 
     out_roles: list[dict] = []
     for r in raw_roles or []:
