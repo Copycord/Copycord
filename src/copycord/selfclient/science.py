@@ -37,6 +37,7 @@ import base64
 import hashlib
 import json
 import logging
+import math
 import random
 import secrets
 import struct
@@ -164,32 +165,60 @@ class ClientUUID:
         return base64.b64encode(struct.pack("<6I", *words)).decode()
 
 
-def _trace_calls(node: Any, out: Dict[str, float]) -> None:
-    """Walk a READY trace (``[name, {micros, calls: [name, {...}, ...]}]``) by name."""
+def _walk_trace(node: Any, found: Dict[str, int]) -> None:
+    """The web client's trace walk: every (name, info) pair, depth first, last match wins.
+
+    A malformed node ends the walk and keeps what was found before it, as the
+    client's try/catch does.
+    """
     if not isinstance(node, list):
         return
-    for name, info in zip(node[0::2], node[1::2]):
-        if isinstance(name, str) and isinstance(info, dict):
-            micros = info.get("micros")
-            if isinstance(micros, (int, float)) and name not in out:
-                out[name] = float(micros)
-            _trace_calls(info.get("calls"), out)
+    for i in range(0, len(node), 2):
+        name = node[i]
+        info = node[i + 1] if i + 1 < len(node) else None
+        if not isinstance(info, dict):
+            raise ValueError("trace node without a call record")
+        micros = info.get("micros")
+        if isinstance(micros, (int, float)) and not isinstance(micros, bool):
+            if name == "start_session":
+                found["identify_api_duration_ms"] = math.floor(micros / 1000)
+            elif name == "guilds_connect":
+                found["identify_guilds_duration_ms"] = math.floor(micros / 1000)
+        _walk_trace(info.get("calls"), found)
 
 
-def identify_timings(trace: Any) -> Tuple[int, int, int]:
-    """(total, api, guilds) server-side IDENTIFY milliseconds from READY's ``_trace``."""
-    total = api = guilds = 0
+def identify_timings(trace: Any) -> Dict[str, int]:
+    """The identify_*_duration_ms keys READY's ``_trace`` yields, only those that apply.
+
+    Mirrors the web client: the total is set only when the trace's root name
+    starts with ``gateway-``; the api and guilds keys only when a
+    ``start_session`` or ``guilds_connect`` call is in the trace. Order is
+    total, api, guilds. An unreadable trace yields nothing.
+    """
+    found: Dict[str, int] = {}
+    total: Dict[str, int] = {}
     try:
         root = json.loads(trace[0]) if isinstance(trace, list) and trace else None
-        if isinstance(root, list) and len(root) >= 2 and isinstance(root[1], dict):
-            total = int(float(root[1].get("micros") or 0) / 1000)
-            calls: Dict[str, float] = {}
-            _trace_calls(root[1].get("calls"), calls)
-            api = int(calls.get("start_session", 0) / 1000)
-            guilds = int(calls.get("guilds_connect", 0) / 1000)
+        if (
+            isinstance(root, list)
+            and root
+            and isinstance(root[0], str)
+            and root[0].startswith("gateway-")
+        ):
+            info = root[1] if len(root) > 1 else None
+            micros = info.get("micros") if isinstance(info, dict) else None
+            ok = isinstance(micros, (int, float)) and not isinstance(micros, bool)
+            total["identify_total_server_duration_ms"] = (
+                math.floor(micros / 1000) if ok else 0
+            )
+        _walk_trace(root, found)
     except Exception as exc:
         log.debug("READY trace unreadable: %r", exc, exc_info=True)
-    return total, api, guilds
+    out = dict(total)
+    for key in ("identify_api_duration_ms", "identify_guilds_duration_ms"):
+        if key in found:
+            out[key] = found[key]
+    return out
 
 
 def ready_size_metrics(data: Dict[str, Any]) -> Dict[str, int]:
@@ -393,7 +422,7 @@ class ScienceReporter:
         compressed, uncompressed, unpack_ms, received_ms = getattr(
             self.gateway, "last_frame_stats", None
         ) or (0, 0, 0.0, _now_ms())
-        total, api, guilds = identify_timings(data.get("_trace"))
+        timings = identify_timings(data.get("_trace"))
         identify_size, identify_compressed = getattr(self.gateway, "identify_sizes", None) or (0, 0)
         connected = self._connected_ms or _now_ms()
         perf_now = self._perf_now()
@@ -410,10 +439,8 @@ class ScienceReporter:
             ),
             "packing_algorithm": "json",
             "unpack_duration_ms": int(unpack_ms),
-            "identify_total_server_duration_ms": total,
-            "identify_api_duration_ms": api,
-            "identify_guilds_duration_ms": guilds,
         }
+        props.update(timings)
         props.update(ready_size_metrics(data))
         props.update(
             {
