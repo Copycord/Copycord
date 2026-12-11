@@ -1343,11 +1343,10 @@ def _transport_error(path="/x"):
 
 
 class TestMappingGuildReadsThroughHTTPClient:
-    """channels, active threads and roles of the mapping's source guild, as the client role."""
+    """channels and roles of the mapping's source guild, as the client role."""
 
     ORIG = 111
     CHANNELS = f"/guilds/{ORIG}/channels"
-    THREADS = f"/guilds/{ORIG}/threads/active"
     ROLES = f"/guilds/{ORIG}/roles"
 
     def _mapping(self):
@@ -1374,7 +1373,7 @@ class TestMappingGuildReadsThroughHTTPClient:
     # channels
 
     @pytest.mark.asyncio
-    async def test_channels_success_contract_and_threads(self, client, monkeypatch):
+    async def test_channels_success_contract_and_no_thread_request(self, client, monkeypatch):
         fake = self._install(
             monkeypatch,
             {
@@ -1382,9 +1381,6 @@ class TestMappingGuildReadsThroughHTTPClient:
                     {"id": 10, "name": "Cat", "type": 4, "position": 1},
                     {"id": 11, "name": "general", "type": 0, "position": 2, "parent_id": 10},
                 ],
-                self.THREADS: {
-                    "threads": [{"id": 12, "name": "t", "type": 11, "parent_id": 11}]
-                },
             },
         )
         resp = await client.get(f"/api/mappings/{self._mapping()}/channels")
@@ -1394,25 +1390,23 @@ class TestMappingGuildReadsThroughHTTPClient:
         assert body["categories"] == [
             {"id": "10", "name": "Cat", "type": 4, "position": 1, "parent_id": None}
         ]
-        assert body["channels"][0] == {
-            "id": "11", "name": "general", "type": 0, "position": 2, "parent_id": "10",
-        }
-        assert body["channels"][1]["id"] == "12"
-        assert body["channels"][1]["is_thread"] is True
-        assert body["channels"][1]["parent_name"] == "general"
-        assert [c[0] for c in fake.calls] == [self.CHANNELS, self.THREADS]
-        # Both calls: client token, client proxy, one attempt, client closed each time.
-        assert fake.built == [("tok-client", "http://client.test:1", 1)] * 2
-        assert fake.closed == 2
+        assert body["channels"] == [
+            {"id": "11", "name": "general", "type": 0, "position": 2, "parent_id": "10"}
+        ]
+        # One call: the channel list, never the bot-only active threads endpoint (a user
+        # token gets 403 code 20002 from it). Client token, client proxy, one attempt, closed.
+        assert [c[0] for c in fake.calls] == [self.CHANNELS]
+        assert fake.built == [("tok-client", "http://client.test:1", 1)]
+        assert fake.closed == 1
 
     @pytest.mark.asyncio
     async def test_channels_without_a_client_proxy_go_direct(self, client, monkeypatch):
         fake = self._install(
-            monkeypatch, {self.CHANNELS: [], self.THREADS: {"threads": []}}, proxy=None
+            monkeypatch, {self.CHANNELS: []}, proxy=None
         )
         resp = await client.get(f"/api/mappings/{self._mapping()}/channels")
         assert resp.status_code == 200
-        assert [b[1] for b in fake.built] == [None, None]
+        assert [b[1] for b in fake.built] == [None]
 
     @pytest.mark.asyncio
     async def test_channels_missing_token_is_400_and_makes_no_request(self, client, monkeypatch):
@@ -1478,71 +1472,6 @@ class TestMappingGuildReadsThroughHTTPClient:
         with caplog.at_level(logging.DEBUG):
             await client.get(f"/api/mappings/{self._mapping()}/channels")
         assert "tok-secret-value-1234567890" not in caplog.text
-
-    # active threads (best effort)
-
-    @pytest.mark.asyncio
-    async def test_active_threads_success_and_client(self, monkeypatch):
-        import copycord.admin.app as app_mod
-
-        fake = self._install(
-            monkeypatch,
-            {
-                self.THREADS: {
-                    "threads": [
-                        {"id": 5, "name": "a", "type": 11, "parent_id": 9},
-                        {"name": "no id"},
-                        {"id": 6, "type": 12},
-                    ]
-                }
-            },
-        )
-        out = await app_mod._fetch_active_threads(self.ORIG, "tok-client")
-        assert out == [
-            {"id": "5", "name": "a", "type": 11, "position": 0, "parent_id": "9", "is_thread": True},
-            {"id": "6", "name": "ID 6", "type": 12, "position": 0, "parent_id": None, "is_thread": True},
-        ]
-        assert fake.calls == [(self.THREADS, {})]
-        assert fake.built == [("tok-client", "http://client.test:1", 1)]
-        assert fake.closed == 1
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize(
-        "failure",
-        [
-            _self_http_error(403, {"message": "Missing Access"}),
-            _self_http_error(429, {"retry_after": 2}),
-            _undecodable_error(),
-            _transport_error(),
-            RuntimeError("curl_cffi is not installed"),
-        ],
-    )
-    async def test_active_threads_swallow_every_failure(self, monkeypatch, failure):
-        import copycord.admin.app as app_mod
-
-        fake = self._install(monkeypatch, {self.THREADS: failure})
-        assert await app_mod._fetch_active_threads(self.ORIG, "tok-client") == []
-        assert fake.closed == 1
-
-    @pytest.mark.asyncio
-    async def test_active_threads_null_payload_is_empty(self, monkeypatch):
-        import copycord.admin.app as app_mod
-
-        self._install(monkeypatch, {self.THREADS: None})
-        assert await app_mod._fetch_active_threads(self.ORIG, "tok-client") == []
-
-    @pytest.mark.asyncio
-    async def test_channels_still_answer_when_threads_fail(self, client, monkeypatch):
-        self._install(
-            monkeypatch,
-            {
-                self.CHANNELS: [{"id": 11, "name": "general", "type": 0}],
-                self.THREADS: _self_http_error(500, {"message": "boom"}),
-            },
-        )
-        resp = await client.get(f"/api/mappings/{self._mapping()}/channels")
-        assert resp.status_code == 200
-        assert [c["id"] for c in resp.json()["channels"]] == ["11"]
 
     # roles
 

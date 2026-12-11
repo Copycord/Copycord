@@ -3550,12 +3550,9 @@ async def api_mapping_channels(mapping_id: str):
         else:
             channels.append(base)
 
-    threads = await _fetch_active_threads(orig_id, client_token)
-    channel_names = {c["id"]: c["name"] for c in channels}
-    for th in threads:
-        th["parent_name"] = channel_names.get(th.get("parent_id") or "")
-    channels.extend(threads)
-
+    # Threads are not listed. GET /guilds/{id}/threads/active answers a user account with
+    # 403, code 20002 "Only bots can use this endpoint", so asking only logs an error and
+    # sends Discord a request the web client never makes. Block a thread by its ID instead.
     categories.sort(key=lambda c: (c["position"], c["name"].lower()))
     channels.sort(
         key=lambda c: (c["parent_id"] or "", c["position"], c["name"].lower())
@@ -3568,47 +3565,6 @@ async def api_mapping_channels(mapping_id: str):
             "channels": channels,
         }
     )
-
-
-async def _fetch_active_threads(guild_id: int, client_token: str) -> list[dict]:
-    """Currently-active threads in a guild, shaped like the channel rows.
-
-    Best effort: a failure just means the picker offers none. Archived threads are not listed, since Discord pages them per channel."""
-    http = None
-    try:
-        http = HTTPClient(
-            client_token, proxy=_client_token_proxy(client_token), max_retries=1
-        )
-        payload = await http.get(f"/guilds/{guild_id}/threads/active")
-    except SelfHTTPException as e:
-        LOGGER.debug("Active threads fetch for %s: HTTP %s", guild_id, e.status)
-        return []
-    except Exception:
-        LOGGER.debug("Active threads fetch failed for %s", guild_id, exc_info=True)
-        return []
-    finally:
-        if http is not None:
-            with contextlib.suppress(Exception):
-                await http.close()
-
-    out: list[dict] = []
-    for th in (payload or {}).get("threads") or []:
-        try:
-            tid = str(th["id"])
-        except Exception:
-            continue
-        parent = th.get("parent_id")
-        out.append(
-            {
-                "id": tid,
-                "name": str(th.get("name") or f"ID {tid}"),
-                "type": int(th.get("type") or 0),
-                "position": 0,
-                "parent_id": str(parent) if parent else None,
-                "is_thread": True,
-            }
-        )
-    return out
 
 
 @app.get("/api/mappings/{mapping_id}/roles", response_class=JSONResponse)
