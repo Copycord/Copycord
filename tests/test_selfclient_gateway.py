@@ -184,7 +184,7 @@ class TestHandshake:
         assert ws.sent[0]["op"] == 2, "IDENTIFY must be the first frame after HELLO"
         d = ws.sent[0]["d"]
         assert d["token"] == TOKEN
-        assert d["capabilities"] == CAPABILITIES == 1734653
+        assert d["capabilities"] == CAPABILITIES == 1767421
         assert d["compress"] is False
         assert d["properties"]["client_build_number"]
         assert d["properties"]["client_launch_id"]

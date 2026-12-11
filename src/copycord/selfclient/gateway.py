@@ -82,11 +82,10 @@ RESUME_CLOSE_CODE = CloseCode.RESUME
 # Close codes after which only a fresh IDENTIFY works.
 _SESSION_RESET_CODES = frozenset({CloseCode.INVALID_SEQ, CloseCode.SESSION_TIMED_OUT})
 
-# The web client's bits without CHANNEL_OBFUSCATION (that bit opts into
-# obfuscation). Since 2026-11-16 Discord obfuscates channels the account cannot
-# view regardless, so READY still names them `___hidden___` and sets the
-# CHANNEL_OBFUSCATED channel flag; clearing the bit does not restore real names.
-CAPABILITIES = Capabilities.DEFAULT  # 1734653
+# The web client's capabilities, sent as is. Discord obfuscates channels the
+# account cannot view regardless of bit 15, so READY names them `___hidden___`
+# and sets the CHANNEL_OBFUSCATED channel flag; detect them with that flag.
+CAPABILITIES = Capabilities.WEB  # 1767421
 
 # The default subscription skips threads the account has not joined; `threads`
 # turns them on. A guild's first frame must carry both `typing` and `threads`:
