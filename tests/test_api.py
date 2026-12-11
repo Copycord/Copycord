@@ -744,44 +744,70 @@ class TestForwardingSaveValidation:
 # Account guild list: cache, single-flight, rate limits (Discord is faked)
 
 class _GuildsResp:
+    """One scripted answer to GET /users/@me/guilds: a page (200) or an HTTP error."""
+
     def __init__(self, status, body, headers=None, delay=0.0):
         self.status = status
-        self._body = body
+        self.body = body
         self.headers = headers or {}
-        self._delay = delay
-
-    async def __aenter__(self):
-        import asyncio
-
-        if self._delay:
-            await asyncio.sleep(self._delay)
-        return self
-
-    async def __aexit__(self, *a):
-        return False
-
-    async def json(self, content_type=None):
-        return self._body
-
-    async def text(self):
-        import json
-
-        return json.dumps(self._body)
+        self.delay = delay
 
 
-class _GuildsSession:
-    """Answers GET /users/@me/guilds from a queue of responses, recording each URL."""
+class _GuildsHTTP:
+    """Stands in for HTTPClient: answers GET /users/@me/guilds from a queue of responses.
+
+    One instance records every HTTPClient the code under test builds (token, proxy,
+    max_retries) and every request, and counts close() calls.
+    """
 
     def __init__(self, *responses):
         self.queue = list(responses)
         self.urls = []
+        self.calls = []
+        self.tokens = []
         self.proxies = []
+        self.retries = []
+        self.created = 0
+        self.closed = 0
 
-    def get(self, url, headers=None, timeout=None, proxy=None):
-        self.urls.append(url)
-        self.proxies.append(proxy)
-        resp = self.queue.pop(0) if len(self.queue) > 1 else self.queue[0]
-        return resp
+    def factory(self):
+        outer = self
+
+        class _Client:
+            def __init__(self, token=None, *, proxy=None, max_retries=5, **kw):
+                outer.created += 1
+                outer.tokens.append(token)
+                outer.proxies.append(proxy)
+                outer.retries.append(max_retries)
+
+            async def get(self, path, **kw):
+                import asyncio
+                from copycord.selfclient.errors import HTTPException, RateLimited
+
+                params = kw.get("params") or {}
+                outer.calls.append((path, dict(params)))
+                outer.urls.append(
+                    f"{path}?limit={params.get('limit')}&after={params.get('after')}"
+                )
+                resp = outer.queue.pop(0) if len(outer.queue) > 1 else outer.queue[0]
+                if resp.delay:
+                    await asyncio.sleep(resp.delay)
+                if resp.status == 200:
+                    return resp.body
+                if resp.status == 429:
+                    body = resp.body if isinstance(resp.body, dict) else {}
+                    raise RateLimited(
+                        float(body.get("retry_after") or resp.headers.get("Retry-After") or 1),
+                        body,
+                        method="GET",
+                        path=path,
+                    )
+                raise HTTPException(resp.status, resp.body, method="GET", path=path)
+
+            async def close(self):
+                outer.closed += 1
+
+        return _Client
 
 
 def _guilds(*ids):
@@ -795,12 +821,11 @@ def fake_discord(monkeypatch):
     app_mod._user_guilds_invalidate()
     app_mod._user_guilds_inflight.clear()
     app_mod._bot_guild_cache.clear()
-    monkeypatch.setattr(app_mod, "_selfbot_headers", lambda token: {"Authorization": "x"})
 
     def install(*responses):
-        sess = _GuildsSession(*responses)
-        monkeypatch.setattr(app_mod, "shared_session", lambda: sess)
-        return sess
+        fake = _GuildsHTTP(*responses)
+        monkeypatch.setattr(app_mod, "HTTPClient", fake.factory())
+        return fake
 
     yield install
     app_mod._user_guilds_invalidate()
@@ -818,6 +843,8 @@ class TestUserGuildsHelper:
         results = await asyncio.gather(*(app_mod._user_guilds("tok-a") for _ in range(6)))
         assert all(r == _guilds(1) for r in results)
         assert len(sess.urls) == 1
+        assert sess.created == 1
+        assert sess.closed == 1
 
     @pytest.mark.asyncio
     async def test_429_with_cache_serves_stale_until_reset(self, fake_discord):
@@ -872,6 +899,10 @@ class TestUserGuildsHelper:
         assert await app_mod._selfbot_in_guild("tok-a", 500) is True
         assert len(sess.urls) == 2
         assert sess.urls[1].endswith("after=200")
+        assert [c[0] for c in sess.calls] == ["/users/@me/guilds"] * 2
+        assert sess.calls[0][1] == {"limit": 200, "after": "0"}
+        assert sess.calls[1][1] == {"limit": 200, "after": "200"}
+        assert sess.retries == [1]
         # Served from the cache now.
         assert await app_mod._selfbot_in_guild("tok-a", 3) is True
         assert len(sess.urls) == 2
@@ -887,6 +918,367 @@ class TestUserGuildsHelper:
         assert resp.status_code == 429
         assert resp.json() == {"detail": "discord-rate-limited"}
         assert int(resp.headers["Retry-After"]) >= 1
+
+
+class TestUserGuildsErrorsAndProxy:
+    """Error mapping and which proxy the guild list goes through (HTTPClient is faked)."""
+
+    @pytest.mark.asyncio
+    async def test_401_is_client_token_invalid(self, fake_discord):
+        import copycord.admin.app as app_mod
+
+        sess = fake_discord(_GuildsResp(401, {"message": "401: Unauthorized", "code": 0}))
+        with pytest.raises(app_mod.DiscordGuildsError) as err:
+            await app_mod._user_guilds("tok-a")
+        assert err.value.detail == "client-token-invalid"
+        assert sess.closed == 1
+
+    @pytest.mark.asyncio
+    async def test_other_http_error_is_fetch_failed(self, fake_discord):
+        import copycord.admin.app as app_mod
+
+        sess = fake_discord(_GuildsResp(500, {"message": "boom"}))
+        with pytest.raises(app_mod.DiscordGuildsError) as err:
+            await app_mod._user_guilds("tok-a")
+        assert err.value.detail == "discord-guilds-fetch-failed"
+        assert sess.closed == 1
+
+    @pytest.mark.asyncio
+    async def test_any_other_failure_is_fetch_failed_and_closes(self, fake_discord, monkeypatch):
+        import copycord.admin.app as app_mod
+
+        sess = fake_discord(_GuildsResp(200, []))
+
+        async def boom(self, path, **kw):
+            raise RuntimeError("curl_cffi is not installed")
+
+        monkeypatch.setattr(app_mod.HTTPClient, "get", boom)
+        with pytest.raises(app_mod.DiscordGuildsError) as err:
+            await app_mod._user_guilds("tok-a")
+        assert err.value.detail == "discord-guilds-fetch-failed"
+        assert sess.closed == 1
+
+    @pytest.mark.asyncio
+    async def test_short_429_waits_once_then_succeeds(self, fake_discord, monkeypatch):
+        import copycord.admin.app as app_mod
+
+        slept = []
+
+        async def fake_sleep(delay):
+            slept.append(delay)
+
+        monkeypatch.setattr(app_mod.asyncio, "sleep", fake_sleep)
+        sess = fake_discord(
+            _GuildsResp(429, {"retry_after": 1, "global": False}),
+            _GuildsResp(200, _guilds(7)),
+        )
+        assert await app_mod._user_guilds("tok-a") == _guilds(7)
+        assert slept == [1.0]
+        assert len(sess.urls) == 2
+        # One client for the whole lookup, closed once.
+        assert sess.created == 1
+        assert sess.closed == 1
+
+    @pytest.mark.asyncio
+    async def test_429_carries_retry_after(self, fake_discord):
+        import copycord.admin.app as app_mod
+
+        fake_discord(_GuildsResp(429, {"retry_after": 7, "global": False}))
+        with pytest.raises(app_mod.DiscordGuildsError) as err:
+            await app_mod._user_guilds("tok-a")
+        assert err.value.status == 429
+        assert err.value.retry_after == 7.0
+
+    @pytest.mark.asyncio
+    async def test_token_never_logged(self, fake_discord, caplog):
+        import logging
+        import copycord.admin.app as app_mod
+
+        fake_discord(_GuildsResp(500, {"message": "boom"}))
+        with caplog.at_level(logging.DEBUG):
+            with pytest.raises(app_mod.DiscordGuildsError):
+                await app_mod._user_guilds("tok-secret-value-1234567890")
+        assert "tok-secret-value-1234567890" not in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_client_token_uses_the_client_proxy(self, fake_discord, monkeypatch):
+        import copycord.admin.app as app_mod
+
+        monkeypatch.setattr(app_mod.db, "get_config", _config_of({"CLIENT_TOKEN": "tok-client"}))
+        monkeypatch.setattr(app_mod, "_client_token_proxy", lambda t: "http://client.test:1")
+        monkeypatch.setattr(app_mod, "_token_check_proxy", lambda t: "http://check.test:2")
+        sess = fake_discord(_GuildsResp(200, _guilds(1)))
+        assert await app_mod._selfbot_in_guild("tok-client", 1) is True
+        assert sess.tokens == ["tok-client"]
+        assert sess.proxies == ["http://client.test:1"]
+
+    @pytest.mark.asyncio
+    async def test_client_token_without_client_proxy_goes_direct(self, fake_discord, monkeypatch):
+        import copycord.admin.app as app_mod
+
+        monkeypatch.setattr(app_mod.db, "get_config", _config_of({"CLIENT_TOKEN": "tok-client"}))
+        monkeypatch.setattr(app_mod, "_client_token_proxy", lambda t: None)
+        sess = fake_discord(_GuildsResp(200, _guilds(1)))
+        assert await app_mod._selfbot_in_guild("tok-client", 1) is True
+        assert sess.proxies == [None]
+
+    @pytest.mark.asyncio
+    async def test_sending_token_keeps_the_proxy_its_caller_chose(self, fake_discord, monkeypatch):
+        import copycord.admin.app as app_mod
+
+        monkeypatch.setattr(app_mod.db, "get_config", _config_of({"CLIENT_TOKEN": "tok-client"}))
+
+        def _boom(token):
+            raise AssertionError("the client proxy is for the client token only")
+
+        monkeypatch.setattr(app_mod, "_client_token_proxy", _boom)
+        monkeypatch.setattr(app_mod, "_token_check_proxy", lambda t: "http://check.test:2")
+        sess = fake_discord(_GuildsResp(200, _guilds(1)))
+        proxy = app_mod._token_check_proxy("tok-send")
+        assert await app_mod._selfbot_in_guild("tok-send", 1, proxy=proxy) is True
+        assert sess.proxies == ["http://check.test:2"]
+
+    @pytest.mark.asyncio
+    async def test_sending_token_without_proxy_goes_direct(self, fake_discord, monkeypatch):
+        import copycord.admin.app as app_mod
+
+        monkeypatch.setattr(app_mod.db, "get_config", _config_of({"CLIENT_TOKEN": "tok-client"}))
+
+        def _boom(token):
+            raise AssertionError("the client proxy is for the client token only")
+
+        monkeypatch.setattr(app_mod, "_client_token_proxy", _boom)
+        sess = fake_discord(_GuildsResp(200, _guilds(1)))
+        assert await app_mod._selfbot_in_guild("tok-send", 1) is True
+        assert sess.proxies == [None]
+
+    @pytest.mark.asyncio
+    async def test_explicit_proxy_wins_for_the_client_token(self, fake_discord, monkeypatch):
+        import copycord.admin.app as app_mod
+
+        monkeypatch.setattr(app_mod.db, "get_config", _config_of({"CLIENT_TOKEN": "tok-client"}))
+        monkeypatch.setattr(app_mod, "_client_token_proxy", lambda t: "http://client.test:1")
+        sess = fake_discord(_GuildsResp(200, _guilds(1)))
+        assert await app_mod._selfbot_in_guild("tok-client", 1, proxy="http://given.test:3") is True
+        assert sess.proxies == ["http://given.test:3"]
+
+
+def _config_of(values):
+    """A db.get_config stand-in answering from a dict (default "" like the real one)."""
+
+    def get_config(key, default=""):
+        return values.get(key, default)
+
+    return get_config
+
+
+class _TokenCheckHTTP:
+    """Stands in for HTTPClient in _check_client_token_valid: login() answers or raises."""
+
+    def __init__(self, result):
+        self.result = result
+        self.built = []
+        self.closed = 0
+
+    def factory(self):
+        outer = self
+
+        class _Client:
+            def __init__(self, token=None, *, proxy=None, max_retries=5, **kw):
+                outer.built.append((token, proxy, max_retries))
+
+            async def login(self):
+                if isinstance(outer.result, BaseException):
+                    raise outer.result
+                return outer.result
+
+            async def close(self):
+                outer.closed += 1
+
+        return _Client
+
+
+class TestCheckClientTokenValid:
+
+    def _install(self, monkeypatch, result, proxy="http://client.test:1"):
+        import copycord.admin.app as app_mod
+
+        fake = _TokenCheckHTTP(result)
+        monkeypatch.setattr(app_mod, "HTTPClient", fake.factory())
+        monkeypatch.setattr(app_mod, "_client_token_proxy", lambda t: proxy)
+        return fake
+
+    @pytest.mark.asyncio
+    async def test_user_account_is_valid(self, monkeypatch):
+        import copycord.admin.app as app_mod
+
+        fake = self._install(monkeypatch, {"id": "1", "username": "u"})
+        assert await app_mod._check_client_token_valid("  tok-user  ") is True
+        assert fake.built == [("tok-user", "http://client.test:1", 1)]
+        assert fake.closed == 1
+
+    @pytest.mark.asyncio
+    async def test_no_proxy_when_the_client_role_has_none(self, monkeypatch):
+        import copycord.admin.app as app_mod
+
+        fake = self._install(monkeypatch, {"id": "1"}, proxy=None)
+        assert await app_mod._check_client_token_valid("tok-user") is True
+        assert fake.built == [("tok-user", None, 1)]
+
+    @pytest.mark.asyncio
+    async def test_bot_account_is_rejected(self, monkeypatch, caplog):
+        import logging
+        import copycord.admin.app as app_mod
+
+        fake = self._install(monkeypatch, {"id": "1", "username": "b", "bot": True})
+        with caplog.at_level(logging.WARNING):
+            assert await app_mod._check_client_token_valid("tok-bot") is False
+        assert "bot token" in caplog.text
+        assert fake.closed == 1
+
+    @pytest.mark.asyncio
+    async def test_non_dict_body_is_rejected(self, monkeypatch):
+        import copycord.admin.app as app_mod
+
+        fake = self._install(monkeypatch, None)
+        assert await app_mod._check_client_token_valid("tok-user") is False
+        assert fake.closed == 1
+
+    @pytest.mark.asyncio
+    async def test_401_is_rejected(self, monkeypatch):
+        import copycord.admin.app as app_mod
+        from copycord.selfclient.errors import LoginFailure
+
+        fake = self._install(monkeypatch, LoginFailure("Improper token has been passed."))
+        assert await app_mod._check_client_token_valid("tok-user") is False
+        assert fake.closed == 1
+
+    @pytest.mark.asyncio
+    async def test_other_http_errors_and_rate_limits_are_rejected(self, monkeypatch):
+        import copycord.admin.app as app_mod
+        from copycord.selfclient.errors import HTTPException, RateLimited
+
+        for exc in (
+            HTTPException(500, {"message": "boom"}, method="GET", path="/users/@me"),
+            HTTPException(0, None, method="GET", path="/users/@me", body="timeout"),
+            RateLimited(3, {"retry_after": 3}, method="GET", path="/users/@me"),
+        ):
+            fake = self._install(monkeypatch, exc)
+            assert await app_mod._check_client_token_valid("tok-user") is False
+            assert fake.closed == 1
+
+    @pytest.mark.asyncio
+    async def test_exception_is_rejected_and_never_logs_the_token(self, monkeypatch, caplog):
+        import logging
+        import copycord.admin.app as app_mod
+
+        fake = self._install(monkeypatch, RuntimeError("curl_cffi is not installed"))
+        with caplog.at_level(logging.DEBUG):
+            assert await app_mod._check_client_token_valid("tok-secret-value-1234567890") is False
+        assert fake.closed == 1
+        assert "tok-secret-value-1234567890" not in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_empty_token_makes_no_request(self, monkeypatch):
+        import copycord.admin.app as app_mod
+
+        fake = self._install(monkeypatch, {"id": "1"})
+        assert await app_mod._check_client_token_valid("   ") is False
+        assert fake.built == []
+
+
+@pytest.fixture()
+def client_proxy_cfg(monkeypatch):
+    """Drive _client_token_proxy: enabled flag, favorites and proxies.txt contents."""
+    import json
+    import copycord.admin.app as app_mod
+
+    values = {}
+    monkeypatch.setattr(app_mod.db, "get_config", _config_of(values))
+    proxies = []
+    monkeypatch.setattr(app_mod, "_user_token_proxies", lambda: list(proxies))
+
+    def setup(*, enabled=None, favorites=None, available=()):
+        values.clear()
+        if enabled is not None:
+            values["ENABLE_CLIENT_PROXIES"] = enabled
+        if favorites is not None:
+            values["CLIENT_FAVORITE_PROXIES"] = json.dumps(favorites)
+        proxies[:] = list(available)
+
+    return setup
+
+
+class TestClientTokenProxy:
+
+    POOL = ["http://p1.test:1", "http://p2.test:2", "http://p3.test:3"]
+
+    def test_disabled_is_none_even_with_proxies_and_favorites(self, client_proxy_cfg):
+        import copycord.admin.app as app_mod
+
+        for flag in (None, "", "false", "0", "no"):
+            client_proxy_cfg(enabled=flag, favorites=[self.POOL[1]], available=self.POOL)
+            assert app_mod._client_token_proxy("tok-client") is None
+
+    def test_enabled_with_no_proxies_is_none(self, client_proxy_cfg):
+        import copycord.admin.app as app_mod
+
+        client_proxy_cfg(enabled="true", favorites=[self.POOL[1]], available=[])
+        assert app_mod._client_token_proxy("tok-client") is None
+
+    @pytest.mark.parametrize("flag", ["true", "TRUE", " 1 ", "yes"])
+    def test_enabled_flag_parsing(self, client_proxy_cfg, flag):
+        import copycord.admin.app as app_mod
+
+        client_proxy_cfg(enabled=flag, favorites=[self.POOL[2]], available=self.POOL)
+        assert app_mod._client_token_proxy("tok-client") == self.POOL[2]
+
+    def test_first_starred_proxy_wins(self, client_proxy_cfg):
+        import copycord.admin.app as app_mod
+
+        client_proxy_cfg(
+            enabled="true", favorites=[self.POOL[2], self.POOL[0]], available=self.POOL
+        )
+        assert app_mod._client_token_proxy("tok-client") == self.POOL[2]
+
+    def test_favorite_written_as_a_raw_line_matches_the_normalised_proxy(self, client_proxy_cfg):
+        import copycord.admin.app as app_mod
+
+        client_proxy_cfg(enabled="true", favorites=["p2.test:2"], available=self.POOL)
+        assert app_mod._client_token_proxy("tok-client") == self.POOL[1]
+
+    def test_without_favorites_uses_the_stable_hash_pick(self, client_proxy_cfg):
+        import copycord.admin.app as app_mod
+
+        client_proxy_cfg(enabled="true", available=self.POOL)
+        picks = {app_mod._client_token_proxy("tok-client") for _ in range(5)}
+        assert picks == {app_mod._token_check_proxy("tok-client")}
+        assert picks.pop() in self.POOL
+
+    def test_favorite_missing_from_proxies_txt_is_ignored(self, client_proxy_cfg):
+        import copycord.admin.app as app_mod
+
+        client_proxy_cfg(enabled="true", favorites=["http://gone.test:9"], available=self.POOL)
+        assert app_mod._client_token_proxy("tok-client") == app_mod._token_check_proxy("tok-client")
+
+    def test_first_available_favorite_skips_missing_ones(self, client_proxy_cfg):
+        import copycord.admin.app as app_mod
+
+        client_proxy_cfg(
+            enabled="true", favorites=["http://gone.test:9", self.POOL[1]], available=self.POOL
+        )
+        assert app_mod._client_token_proxy("tok-client") == self.POOL[1]
+
+    def test_malformed_favorites_fall_back_to_the_hash_pick(self, client_proxy_cfg, monkeypatch):
+        import copycord.admin.app as app_mod
+
+        client_proxy_cfg(available=self.POOL)
+        monkeypatch.setattr(
+            app_mod.db,
+            "get_config",
+            _config_of({"ENABLE_CLIENT_PROXIES": "true", "CLIENT_FAVORITE_PROXIES": "not json"}),
+        )
+        assert app_mod._client_token_proxy("tok-client") == app_mod._token_check_proxy("tok-client")
 
 
 # Mapping save: membership checks
