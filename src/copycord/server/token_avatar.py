@@ -33,7 +33,7 @@ from copycord.common.token_proxy import (
     warn_no_proxy,
 )
 from copycord.selfclient import qos
-from copycord.selfclient.gateway import CAPABILITIES, IDLE_VOICE_STATE, QOS_VERSION, dumps_compact
+from copycord.selfclient.gateway import CAPABILITIES, IDLE_VOICE_STATE, QOS_VERSION
 
 DISCORD_API_BASE = "https://discord.com/api/v9"
 
@@ -303,7 +303,7 @@ class GatewaySession:
             return msg
 
     async def _send_json(self, payload: dict) -> None:
-        await self._ws.send(dumps_compact(payload).encode("utf-8"), CurlWsFlag.TEXT)
+        await self._ws.send_json(payload)
         if self._capture is not None:
             self._capture.ws_sent(self._capture_ws, payload)
 
