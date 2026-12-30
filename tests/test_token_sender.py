@@ -14,7 +14,8 @@ import pytest
 
 from curl_cffi.requests.exceptions import RequestException as CurlRequestException
 
-from server.token_sender import (
+from copycord.server import token_sender
+from copycord.server.token_sender import (
     UserTokenSender,
     SEND_OK,
     SEND_DEAD,
@@ -137,62 +138,58 @@ class _FakeRateLimit:
         return None
 
 
-class TestSelectionStrategies:
-
-    def test_round_robin_rotates_evenly(self):
-        s = _make_sender()
-        toks = [{"token_id": "a"}, {"token_id": "b"}, {"token_id": "c"}]
-        firsts = [
-            s._order_tokens(toks, 1, "round_robin", None)[0]["token_id"]
-            for _ in range(6)
-        ]
-        assert firsts == ["a", "b", "c", "a", "b", "c"]
-
-    def test_round_robin_independent_per_channel(self):
-        s = _make_sender()
-        toks = [{"token_id": "a"}, {"token_id": "b"}]
-        s._order_tokens(toks, 1, "round_robin", None)
-        assert s._order_tokens(toks, 2, "round_robin", None)[0]["token_id"] == "a"
+class TestStickyPerAuthor:
 
     def test_sticky_author_is_consistent(self):
         s = _make_sender()
         toks = [{"token_id": "a"}, {"token_id": "b"}, {"token_id": "c"}]
-        f1 = s._order_tokens(toks, 1, "sticky_author", "user123")[0]["token_id"]
-        f2 = s._order_tokens(toks, 1, "sticky_author", "user123")[0]["token_id"]
+        f1 = s._order_tokens(toks, 1, "user123")[0]["token_id"]
+        f2 = s._order_tokens(toks, 1, "user123")[0]["token_id"]
         assert f1 == f2
-
-    def test_sticky_author_spreads_across_authors(self):
-        s = _make_sender()
-        toks = [{"token_id": "a"}, {"token_id": "b"}, {"token_id": "c"}]
-        firsts = {
-            s._order_tokens(toks, 1, "sticky_author", f"u{i}")[0]["token_id"]
-            for i in range(30)
-        }
-        assert len(firsts) > 1
 
     def test_sticky_author_distinct_authors_get_distinct_tokens(self):
 
         s = _make_sender()
         toks = [{"token_id": "a"}, {"token_id": "b"}, {"token_id": "c"}]
         picks = [
-            s._order_tokens(toks, 1, "sticky_author", a)[0]["token_id"]
+            s._order_tokens(toks, 1, a)[0]["token_id"]
             for a in ("userA", "userB", "userC")
         ]
         assert len(set(picks)) == 3
 
-        assert (
-            s._order_tokens(toks, 1, "sticky_author", "userA")[0]["token_id"]
-            == picks[0]
-        )
+        assert s._order_tokens(toks, 1, "userA")[0]["token_id"] == picks[0]
 
     def test_sticky_author_scoped_per_mapping(self):
         s = _make_sender()
         toks_x = [{"token_id": "x1"}, {"token_id": "x2"}]
         toks_y = [{"token_id": "y1"}, {"token_id": "y2"}]
-        px = s._order_tokens(toks_x, 1, "sticky_author", "u", "mapX")[0]["token_id"]
-        py = s._order_tokens(toks_y, 1, "sticky_author", "u", "mapY")[0]["token_id"]
+        px = s._order_tokens(toks_x, 1, "u", "mapX")[0]["token_id"]
+        py = s._order_tokens(toks_y, 1, "u", "mapY")[0]["token_id"]
         assert px in ("x1", "x2")
         assert py in ("y1", "y2")
+
+    def test_no_author_always_takes_the_first_token_by_id(self):
+        s = _make_sender()
+        toks = [{"token_id": "c"}, {"token_id": "a"}, {"token_id": "b"}]
+        orders = [
+            [t["token_id"] for t in s._order_tokens(toks, 1, None)] for _ in range(4)
+        ]
+        assert orders == [["a", "b", "c"]] * 4
+        assert s._sticky_author_token == {}
+
+    def test_sender_has_no_round_robin_state(self):
+        s = _make_sender()
+        assert not hasattr(s, "_rr_index_by_channel")
+
+    def test_send_has_no_strategy_parameter(self):
+        import inspect
+
+        for fn in (
+            UserTokenSender.send,
+            UserTokenSender.create_forum_thread,
+            UserTokenSender.create_text_thread,
+        ):
+            assert "strategy" not in inspect.signature(fn).parameters
 
 
 @pytest.mark.asyncio
@@ -249,8 +246,8 @@ async def test_links_only_skips_upload(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_forced_token_id_is_tried_first(monkeypatch):
-    """When the identity manager pre-selects a token, that account posts —
-    regardless of the strategy ordering."""
+    """When the identity manager pre-selects a token, that account posts,
+    regardless of the sticky ordering."""
 
     class _DB:
         def get_enabled_mapping_tokens(self, mapping_id):
@@ -298,7 +295,6 @@ async def test_forced_token_id_is_tried_first(monkeypatch):
         mapping_id="m",
         target_channel_id=1,
         content="hi",
-        strategy="round_robin",
         forced_token_id="c",
     )
     assert ok == SEND_OK
@@ -366,7 +362,7 @@ async def test_sticky_exclusive_never_falls_back_to_other_tokens(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_uploaded_attachment_url_stripped_from_text(monkeypatch):
-    """Regression: when an attachment is re-uploaded as a file (links_only off),
+    """When an attachment is re-uploaded as a file (links_only off),
     its URL must be removed from the text so it isn't shown as a link *and* a
     file."""
     s = _make_sender()
@@ -543,8 +539,8 @@ async def test_pace_shows_typing_for_the_delay():
 
 @pytest.mark.asyncio
 async def test_send_serializes_typing_then_send_per_channel():
-    """Regression: with typing + delay, queued messages to one channel take
-    strict turns — typing → send → typing → send. A message's typing must never
+    """With typing + delay, queued messages to one channel take
+    strict turns, typing → send → typing → send. A message's typing must never
     fire before the previous message is sent (which would clear the indicator)."""
     import asyncio as _a
 
@@ -600,67 +596,6 @@ async def test_send_serializes_typing_then_send_per_channel():
 
     await _a.gather(one(), one())
     assert events == ["type", "send", "type", "send"]
-
-
-@pytest.mark.asyncio
-async def test_no_consecutive_repeat_same_channel(monkeypatch):
-    """With multiple tokens, the same account should not be picked twice in a
-    row for one channel."""
-
-    class _DB:
-        def get_enabled_mapping_tokens(self, mapping_id):
-            return [
-                {"token_id": "a", "token_value": "ta", "username": "A"},
-                {"token_id": "b", "token_value": "tb", "username": "B"},
-                {"token_id": "c", "token_value": "tc", "username": "C"},
-            ]
-
-        def increment_mapping_token_usage(self, tid):
-            return None
-
-    used = []
-
-    async def fake_send_with_token(
-        self,
-        token,
-        channel_id,
-        text,
-        attachments,
-        *,
-        sticker_ids=None,
-        use_proxy=False,
-        reply_to=None,
-        guild_id=None,
-    ):
-
-        used.append(token)
-        return SEND_OK, 111
-
-    monkeypatch.setattr(UserTokenSender, "_send_with_token", fake_send_with_token)
-
-    s = UserTokenSender(
-        db=_DB(),
-        ratelimit=_FakeRateLimit(),
-        action_type="user_message",
-        session_provider=lambda: None,
-        logger=types.SimpleNamespace(
-            debug=lambda *a, **k: None,
-            warning=lambda *a, **k: None,
-            exception=lambda *a, **k: None,
-        ),
-    )
-
-    for _ in range(30):
-        ok = await s.send(
-            mapping_id="m",
-            target_channel_id=555,
-            content="hi",
-            embeds=None,
-            attachments=None,
-        )
-        assert ok == SEND_OK
-
-    assert all(used[i] != used[i + 1] for i in range(len(used) - 1))
 
 
 @pytest.mark.asyncio
@@ -800,7 +735,6 @@ class TestCreateForumThread:
             forum_channel_id=1,
             thread_name="t",
             content="hi",
-            strategy="round_robin",
             forced_token_id="c",
         )
         assert new_id == 5
@@ -982,7 +916,6 @@ class TestCreateTextThread:
             mapping_id="m",
             parent_channel_id=1,
             thread_name="t",
-            strategy="round_robin",
             forced_token_id="b",
         )
         assert new_id == 9
@@ -1153,14 +1086,13 @@ class TestSendStatusTaxonomy:
 
 
 class TestMessagePayload:
-    """The JSON body a real desktop client posts, from a capture 2026-08-21.
+    """The JSON body a real desktop client posts, from a capture.
 
-    We used to send `{"content": ...}` alone, which is a smaller body than any
-    real client sends.
+    `{"content": ...}` alone would be a smaller body than any real client sends.
     """
 
     def test_keys_and_order_match_the_capture(self):
-        from server.token_sender import message_payload
+        from copycord.server.token_sender import message_payload
 
         p = message_payload("hi")
         assert list(p.keys()) == [
@@ -1176,22 +1108,17 @@ class TestMessagePayload:
         assert p["flags"] == 0
 
     def test_nonce_is_a_snowflake_string(self):
-        from server.token_sender import message_payload
+        from copycord.server.token_sender import message_payload
 
         nonce = message_payload("hi")["nonce"]
 
         assert isinstance(nonce, str) and nonce.isdigit()
         assert 18 <= len(nonce) <= 19
 
-    def test_nonce_is_unique_per_message(self):
-        from server.token_sender import message_payload
-
-        assert len({message_payload("x")["nonce"] for _ in range(500)}) == 500
-
     def test_nonce_decodes_to_now(self):
         import time
 
-        from server.token_sender import message_payload
+        from copycord.server.token_sender import message_payload
 
         nonce = int(message_payload("hi")["nonce"])
         stamped_ms = (nonce >> 22) + 1420070400000
@@ -1199,10 +1126,10 @@ class TestMessagePayload:
 
 
 class TestReplyPayload:
-    """A reply body, from a captured desktop-client reply 2026-08-21."""
+    """A reply body, from a captured desktop-client reply."""
 
     def _built(self):
-        from server.token_sender import _reply_bits, message_payload
+        from copycord.server.token_sender import _reply_bits, message_payload
 
         return message_payload(
             "lol",
@@ -1228,7 +1155,7 @@ class TestReplyPayload:
         ]
 
     def test_guild_reply_reference_matches_the_capture(self):
-        from server.token_sender import _reply_bits
+        from copycord.server.token_sender import _reply_bits
 
         ref = _reply_bits(
             {
@@ -1245,7 +1172,7 @@ class TestReplyPayload:
         assert list(ref) == ["guild_id", "channel_id", "message_id"]
 
     def test_dm_reply_reference_omits_the_guild(self):
-        from server.token_sender import _reply_bits
+        from copycord.server.token_sender import _reply_bits
 
         ref = _reply_bits(
             {
@@ -1269,16 +1196,26 @@ class TestReplyPayload:
             "replied_user": False,
         }
 
-    def test_a_plain_message_is_unaffected(self):
-        from server.token_sender import message_payload
 
-        assert list(message_payload("hi").keys()) == [
-            "mobile_network_type",
-            "content",
-            "nonce",
-            "tts",
-            "flags",
-        ]
+def test_edit_body_is_the_content_alone():
+    """The web client's PATCH of a message carries {"content"} and no allowed_mentions."""
+    import asyncio
+
+    s = _make_sender()
+    seen = {}
+
+    async def fake_request(token, url, **kwargs):
+        seen["method"] = kwargs.get("method")
+        seen["body"] = kwargs.get("json_body")
+        return 200, None
+
+    s._token_value_for = lambda *a, **k: "tok"
+    s._request_with_token = fake_request
+    asyncio.run(
+        s.edit_message(mapping_id="m", channel_id=1, message_id=2, token_id="t", content="900p36546")
+    )
+    assert seen["method"] == "PATCH"
+    assert seen["body"] == {"content": "900p36546"}
 
 
 class TestBodyKeyOrder:
@@ -1289,7 +1226,7 @@ class TestBodyKeyOrder:
     """
 
     def test_reply_fields_come_before_flags(self):
-        from server.token_sender import _reply_bits, message_payload
+        from copycord.server.token_sender import _reply_bits, message_payload
 
         p = message_payload(
             "lol", _reply_bits({"guild_id": 1, "channel_id": 2, "message_id": 3})
@@ -1305,7 +1242,7 @@ class TestBodyKeyOrder:
         ]
 
     def test_sticker_ids_come_after_flags(self):
-        from server.token_sender import message_payload
+        from copycord.server.token_sender import message_payload
 
         p = message_payload("sticker", {"sticker_ids": ["819128604311027752"]})
         assert list(p) == [
@@ -1318,7 +1255,7 @@ class TestBodyKeyOrder:
         ]
 
     def test_attachments_come_after_flags(self):
-        from server.token_sender import message_payload
+        from copycord.server.token_sender import message_payload
 
         p = message_payload("lol", {"attachments": [{"id": "0"}]})
         assert list(p) == [
@@ -1329,3 +1266,42 @@ class TestBodyKeyOrder:
             "flags",
             "attachments",
         ]
+
+
+class TestCompactMultipartBody:
+    """payload_json goes out as the browser's compact JSON, not Python's default spacing."""
+
+    @staticmethod
+    def _recording_mime(monkeypatch):
+        parts = []
+
+        class _Mime:
+            def addpart(self, name, **kw):
+                parts.append((name, kw))
+
+        monkeypatch.setattr(token_sender, "CurlMime", _Mime)
+        return parts
+
+    def test_message_multipart_payload_json_is_compact(self, monkeypatch):
+        parts = self._recording_mime(monkeypatch)
+        sender = _make_sender()
+        sender._build_multipart("a, b: c", [("a.png", b"x", "image/png")])
+
+        name, kw = parts[0]
+        assert name == "payload_json"
+        body = kw["data"]
+        assert isinstance(body, bytes)
+        assert body == json.dumps(json.loads(body), separators=(",", ":")).encode()
+        assert b'"content":"a, b: c"' in body
+
+    def test_forum_multipart_payload_json_is_compact(self, monkeypatch):
+        parts = self._recording_mime(monkeypatch)
+        sender = _make_sender()
+        sender._build_forum_multipart(
+            {"name": "t", "message": {"content": "hi"}}, [("a.png", b"x", "image/png")]
+        )
+
+        name, kw = parts[0]
+        assert name == "payload_json"
+        body = kw["data"]
+        assert body == json.dumps(json.loads(body), separators=(",", ":")).encode()

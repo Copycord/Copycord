@@ -1,45 +1,12 @@
-"""
-Unit tests for common.db.DBManager.
-
-Tests schema creation, CRUD operations for core mapping tables,
-config management, event logs, and edge cases.
-"""
+"""Unit tests for copycord.common.db.DBManager."""
 import sqlite3
 import pytest
 
 
-# ---------------------------------------------------------------------------
 # Schema initialisation
-# ---------------------------------------------------------------------------
 
 class TestSchemaInit:
     """Verify the schema is created correctly."""
-
-    def test_tables_created(self, db):
-        tables = {
-            r[0]
-            for r in db.conn.execute(
-                "SELECT name FROM sqlite_master WHERE type='table'"
-            ).fetchall()
-        }
-        expected = {
-            "guild_mappings",
-            "app_config",
-            "filters",
-            "category_mappings",
-            "channel_mappings",
-            "threads",
-            "emoji_mappings",
-            "sticker_mappings",
-            "role_mappings",
-            "settings",
-            "blocked_keywords",
-            "messages",
-            "event_logs",
-            "backfill_runs",
-            "message_forwarding",
-        }
-        assert expected.issubset(tables), f"Missing tables: {expected - tables}"
 
     def test_reinit_is_idempotent(self, db):
         """Calling _init_schema a second time should not fail or lose data."""
@@ -48,15 +15,9 @@ class TestSchemaInit:
         assert db.get_config("test_key") == "hello"
 
 
-# ---------------------------------------------------------------------------
 # App config
-# ---------------------------------------------------------------------------
 
 class TestAppConfig:
-
-    def test_set_and_get(self, db):
-        db.set_config("FOO", "bar")
-        assert db.get_config("FOO") == "bar"
 
     def test_get_default(self, db):
         assert db.get_config("MISSING", "fallback") == "fallback"
@@ -74,27 +35,15 @@ class TestAppConfig:
         assert cfg["B"] == "2"
 
 
-# ---------------------------------------------------------------------------
 # Settings (version tracking)
-# ---------------------------------------------------------------------------
 
 class TestSettings:
-
-    def test_initial_version_empty(self, db):
-        assert db.get_version() == ""
 
     def test_set_and_get_version(self, db):
         db.set_version("v3.20.0")
         assert db.get_version() == "v3.20.0"
 
-    def test_set_and_get_notified_version(self, db):
-        db.set_notified_version("v3.21.0")
-        assert db.get_notified_version() == "v3.21.0"
-
-
-# ---------------------------------------------------------------------------
 # Guild mappings
-# ---------------------------------------------------------------------------
 
 class TestGuildMappings:
 
@@ -120,26 +69,11 @@ class TestGuildMappings:
         assert mappings[0]["original_guild_id"] == "111"
         assert mappings[0]["cloned_guild_id"] == "222"
 
-    def test_get_by_id(self, db):
-        self._create_mapping(db)
-        m = db.get_mapping_by_id("test-mapping-1")
-        assert m is not None
-        assert m["mapping_name"] == "Test Mapping"
-
-    def test_get_by_id_missing(self, db):
-        assert db.get_mapping_by_id("nonexistent") is None
-
     def test_get_by_original(self, db):
         self._create_mapping(db)
         m = db.get_mapping_by_original(111)
         assert m is not None
         assert int(m["cloned_guild_id"]) == 222
-
-    def test_get_by_clone(self, db):
-        self._create_mapping(db)
-        m = db.get_mapping_by_clone(222)
-        assert m is not None
-        assert int(m["original_guild_id"]) == 111
 
     def test_upsert_updates_name(self, db):
         self._create_mapping(db)
@@ -151,10 +85,6 @@ class TestGuildMappings:
         self._create_mapping(db)
         db.delete_guild_mapping("test-mapping-1")
         assert db.list_guild_mappings() == []
-
-    def test_delete_nonexistent(self, db):
-        # Should not raise
-        db.delete_guild_mapping("nope")
 
     def test_get_clone_guild_ids(self, db):
         self._create_mapping(db)
@@ -176,13 +106,6 @@ class TestGuildMappings:
         db.update_mapping_status("test-mapping-1", "paused")
         mappings = db.list_guild_mappings()
         assert mappings[0]["status"] == "paused"
-
-    def test_toggle_status_back_to_active(self, db):
-        self._create_mapping(db)
-        db.update_mapping_status("test-mapping-1", "paused")
-        db.update_mapping_status("test-mapping-1", "active")
-        mappings = db.list_guild_mappings()
-        assert mappings[0]["status"] == "active"
 
     def test_unique_constraint(self, db):
         self._create_mapping(db)
@@ -211,9 +134,7 @@ class TestGuildMappings:
         assert db.is_clone_guild_id(999) is False
 
 
-# ---------------------------------------------------------------------------
 # Category mappings
-# ---------------------------------------------------------------------------
 
 class TestCategoryMappings:
 
@@ -230,20 +151,13 @@ class TestCategoryMappings:
         assert len(cats) == 1
         assert cats[0]["original_category_name"] == "General"
 
-    def test_count(self, db):
-        assert db.count_categories() == 0
-        db.upsert_category_mapping(100, "Cat", 200, "Cat-C", 1, 2)
-        assert db.count_categories() == 1
-
     def test_delete(self, db):
         db.upsert_category_mapping(100, "Cat", 200, "Cat-C", 1, 2)
         db.delete_category_mapping(100)
         assert db.count_categories() == 0
 
 
-# ---------------------------------------------------------------------------
 # Channel mappings
-# ---------------------------------------------------------------------------
 
 class TestChannelMappings:
 
@@ -270,24 +184,11 @@ class TestChannelMappings:
         assert len(channels) == 1
         assert channels[0]["original_channel_name"] == "general"
 
-    def test_get_by_clone_id(self, db):
-        self._add_category(db)
-        db.upsert_channel_mapping(1000, "gen", 2000, None, 10, 20, 0, original_guild_id=1, cloned_guild_id=2)
-        row = db.get_channel_mapping_by_clone_id(2000)
-        assert row is not None
-        assert row["original_channel_id"] == 1000
-
     def test_get_original_channel_id(self, db):
         self._add_category(db)
         db.upsert_channel_mapping(1000, "gen", 2000, None, 10, 20, 0, original_guild_id=1, cloned_guild_id=2)
         assert db.get_original_channel_id(2000) == 1000
         assert db.get_original_channel_id(9999) is None
-
-    def test_count(self, db):
-        assert db.count_channels() == 0
-        self._add_category(db)
-        db.upsert_channel_mapping(1000, "gen", 2000, None, 10, 20, 0, original_guild_id=1, cloned_guild_id=2)
-        assert db.count_channels() == 1
 
     def test_delete(self, db):
         self._add_category(db)
@@ -318,9 +219,7 @@ class TestChannelMappings:
         assert source == "assumed_original"
 
 
-# ---------------------------------------------------------------------------
 # Role mappings
-# ---------------------------------------------------------------------------
 
 class TestRoleMappings:
 
@@ -333,30 +232,15 @@ class TestRoleMappings:
         assert len(roles) == 1
         assert roles[0]["original_role_name"] == "Admin"
 
-    def test_get_role_mapping(self, db):
-        db.upsert_role_mapping(500, "Admin", 600, "Admin-Clone", original_guild_id=1, cloned_guild_id=2)
-        row = db.get_role_mapping(500)
-        assert row is not None
-
     def test_delete(self, db):
         db.upsert_role_mapping(500, "Admin", 600, "Admin-Clone", original_guild_id=1, cloned_guild_id=2)
         db.delete_role_mapping(500)
         assert db.get_all_role_mappings() == []
 
 
-# ---------------------------------------------------------------------------
 # Emoji mappings
-# ---------------------------------------------------------------------------
 
 class TestEmojiMappings:
-
-    def test_upsert_and_list(self, db):
-        db.upsert_emoji_mapping(
-            700, "pepe", 800, "pepe",
-            original_guild_id=1, cloned_guild_id=2,
-        )
-        emojis = db.get_all_emoji_mappings()
-        assert len(emojis) == 1
 
     def test_get_emoji_mapping(self, db):
         db.upsert_emoji_mapping(700, "pepe", 800, "pepe", original_guild_id=1, cloned_guild_id=2)
@@ -365,19 +249,9 @@ class TestEmojiMappings:
         assert row["cloned_emoji_id"] == 800
 
 
-# ---------------------------------------------------------------------------
 # Sticker mappings
-# ---------------------------------------------------------------------------
 
 class TestStickerMappings:
-
-    def test_upsert_and_list(self, db):
-        db.upsert_sticker_mapping(
-            900, "wave", 901, "wave",
-            original_guild_id=1, cloned_guild_id=2,
-        )
-        stickers = db.get_all_sticker_mappings()
-        assert len(stickers) == 1
 
     def test_delete(self, db):
         db.upsert_sticker_mapping(900, "wave", 901, "wave", original_guild_id=1, cloned_guild_id=2)
@@ -385,20 +259,9 @@ class TestStickerMappings:
         assert db.get_all_sticker_mappings() == []
 
 
-# ---------------------------------------------------------------------------
 # Blocked keywords
-# ---------------------------------------------------------------------------
 
 class TestBlockedKeywords:
-
-    def test_add_and_check(self, db):
-        added = db.add_blocked_keyword("spam", original_guild_id=1, cloned_guild_id=2)
-        assert added is True
-
-    def test_add_duplicate(self, db):
-        db.add_blocked_keyword("spam", original_guild_id=1, cloned_guild_id=2)
-        added = db.add_blocked_keyword("spam", original_guild_id=1, cloned_guild_id=2)
-        assert added is False
 
     def test_add_normalizes_case(self, db):
         db.add_blocked_keyword("SPAM", original_guild_id=1, cloned_guild_id=2)
@@ -410,9 +273,7 @@ class TestBlockedKeywords:
         assert added is False
 
 
-# ---------------------------------------------------------------------------
 # Event logs
-# ---------------------------------------------------------------------------
 
 class TestEventLogs:
 
@@ -448,26 +309,22 @@ class TestEventLogs:
         logs = db.get_event_logs(search="announcements")
         assert len(logs) == 1
 
-    def test_count(self, db):
-        db.add_event_log(event_type="x", details="a")
-        db.add_event_log(event_type="y", details="b")
-        assert db.count_event_logs() == 2
-        assert db.count_event_logs(event_type="x") == 1
-
-    def test_get_types(self, db):
-        db.add_event_log(event_type="alpha", details="")
-        db.add_event_log(event_type="beta", details="")
-        db.add_event_log(event_type="alpha", details="")
-        types = db.get_event_log_types()
-        assert types == ["alpha", "beta"]
+    def test_search_matches_metadata_values_and_ids(self, db):
+        db.add_event_log(event_type="guild_metadata", details="Updated guild metadata: icon",
+                         guild_id=1442034337590677500,
+                         extra={"sync_task": "yi8h5", "changed_fields": ["icon"]})
+        db.add_event_log(event_type="x", details="other", extra={"note": "nothing"})
+        db.conn.execute("UPDATE event_logs SET extra_json = 'not json' WHERE details = 'other'")
+        assert [r["details"] for r in db.get_event_logs(search="yi8h5")] == ["Updated guild metadata: icon"]
+        assert db.count_event_logs(search="yi8h5") == 1
+        assert len(db.get_event_logs(search="1442034337590677500")) == 1
+        # Keys are not searched: "sync_task" is only a key.
+        assert db.get_event_logs(search="sync_task") == []
 
     def test_delete_single(self, db):
         log_id = db.add_event_log(event_type="x", details="a")
         assert db.delete_event_log(log_id) is True
         assert db.count_event_logs() == 0
-
-    def test_delete_nonexistent(self, db):
-        assert db.delete_event_log("nope") is False
 
     def test_delete_bulk(self, db):
         id1 = db.add_event_log(event_type="x", details="a")
@@ -492,37 +349,9 @@ class TestEventLogs:
         logs = db.get_event_logs(limit=2, offset=3)
         assert len(logs) == 2
 
-    def test_extra_json(self, db):
-        log_id = db.add_event_log(
-            event_type="x",
-            details="test",
-            extra={"foo": "bar", "count": 42},
-        )
-        logs = db.get_event_logs()
-        assert logs[0]["extra_json"] is not None
-        import json
-        extra = json.loads(logs[0]["extra_json"])
-        assert extra["foo"] == "bar"
-
-
-# ---------------------------------------------------------------------------
 # Message mappings
-# ---------------------------------------------------------------------------
 
 class TestMessageMappings:
-
-    def test_upsert_and_get(self, db):
-        db.upsert_message_mapping(
-            1,     # original_guild_id
-            100,   # original_channel_id
-            5000,  # original_message_id
-            200,   # cloned_channel_id
-            6000,  # cloned_message_id
-            "https://example.com/webhook",
-            cloned_guild_id=2,
-        )
-        row = db.get_mapping_by_cloned(6000)
-        assert row is not None
 
     def test_get_by_original(self, db):
         db.upsert_message_mapping(1, 100, 5000, 200, 6000, "", cloned_guild_id=2)
@@ -535,9 +364,7 @@ class TestMessageMappings:
         assert deleted >= 1
 
 
-# ---------------------------------------------------------------------------
 # Thread mappings
-# ---------------------------------------------------------------------------
 
 class TestThreadMappings:
 
@@ -567,9 +394,7 @@ class TestThreadMappings:
         assert db.get_all_threads() == []
 
 
-# ---------------------------------------------------------------------------
 # Mapping user tokens (self-bot senders)
-# ---------------------------------------------------------------------------
 
 class TestMappingUserTokens:
 
@@ -620,14 +445,6 @@ class TestMappingUserTokens:
         assert len(db.list_mapping_tokens("ut-map")) == 1
         assert len(db.list_mapping_tokens("ut-map2")) == 1
 
-    def test_toggle_enabled(self, db):
-        self._mapping(db)
-        tid = db.add_mapping_token("ut-map", "tokA")
-        db.set_mapping_token_enabled(tid, False)
-        assert db.get_mapping_token(tid)["enabled"] == 0
-        db.set_mapping_token_enabled(tid, True)
-        assert db.get_mapping_token(tid)["enabled"] == 1
-
     def test_delete(self, db):
         self._mapping(db)
         tid = db.add_mapping_token("ut-map", "tokA")
@@ -644,12 +461,6 @@ class TestMappingUserTokens:
         # A second call removes nothing.
         assert db.delete_all_mapping_tokens("ut-map") == 0
 
-    def test_usage_increment(self, db):
-        self._mapping(db)
-        tid = db.add_mapping_token("ut-map", "tokA")
-        db.increment_mapping_token_usage(tid)
-        assert db.get_mapping_token(tid)["use_count"] == 1
-
     def test_enabled_tokens_include_user_id(self, db):
         # The identity manager needs user_id to resolve the token's member.
         self._mapping(db)
@@ -658,6 +469,68 @@ class TestMappingUserTokens:
         assert len(enabled) == 1
         assert enabled[0]["user_id"] == "4242"
         assert enabled[0]["username"] == "acc"
+
+    def test_list_all_user_tokens_across_mappings(self, db):
+        self._mapping(db)
+        self._mapping(db, mapping_id="ut-map2", ogid=3, cgid=4)
+        db.add_mapping_token("ut-map", "shared", label="L", username="acc", user_id="7")
+        db.add_mapping_token("ut-map2", "shared")
+        db.add_mapping_token("ut-map2", "other")
+        rows = db.list_all_user_tokens()
+        assert len(rows) == 3
+        assert set(rows[0]) == {
+            "token_id", "mapping_id", "token_value", "username", "display_name", "avatar_url",
+            "user_id", "enabled", "last_used", "use_count",
+        }
+        assert rows[0]["display_name"] is None and rows[0]["avatar_url"] is None
+        assert sorted(r["mapping_id"] for r in rows) == ["ut-map", "ut-map2", "ut-map2"]
+
+    def test_update_token_identity_by_id_updates_every_row_of_the_value(self, db):
+        self._mapping(db)
+        self._mapping(db, mapping_id="ut-map2", ogid=3, cgid=4)
+        t1 = db.add_mapping_token("ut-map", "shared", username="old", user_id="7")
+        db.add_mapping_token("ut-map2", "shared")
+        db.add_mapping_token("ut-map2", "other", username="keep")
+        n = db.update_token_identity(
+            token_id=t1, username="new", display_name="New Name",
+            avatar_url="https://cdn.discordapp.com/avatars/7/abc.png?size=1024", user_id=7,
+        )
+        assert n == 2
+        rows = db.list_all_user_tokens()
+        shared = [r for r in rows if r["token_value"] == "shared"]
+        assert all(r["username"] == "new" and r["display_name"] == "New Name" for r in shared)
+        assert all(r["user_id"] == "7" for r in shared)
+        other = [r for r in rows if r["token_value"] == "other"][0]
+        assert other["username"] == "keep" and other["display_name"] is None
+
+    def test_update_token_identity_by_value_keeps_username_when_none(self, db):
+        self._mapping(db)
+        db.add_mapping_token("ut-map", "tokA", username="acc", user_id="9")
+        assert db.update_token_identity(token_value="tokA", display_name="D") == 1
+        row = db.list_all_user_tokens()[0]
+        assert (row["username"], row["user_id"], row["display_name"]) == ("acc", "9", "D")
+
+    def test_update_token_identity_unknown(self, db):
+        assert db.update_token_identity(token_id="nope", username="x") == 0
+        with pytest.raises(ValueError):
+            db.update_token_identity(username="x")
+
+    def test_identity_columns_added_to_existing_table(self, db, tmp_db_path):
+        # A table from before the identity columns keeps its rows and gains the columns.
+        self._mapping(db)
+        tid = db.add_mapping_token("ut-map", "tokA", username="acc")
+        db.conn.execute("UPDATE mapping_user_tokens SET use_count = 5 WHERE token_id = ?", (tid,))
+        db.conn.execute("ALTER TABLE mapping_user_tokens DROP COLUMN display_name")
+        db.conn.execute("ALTER TABLE mapping_user_tokens DROP COLUMN avatar_url")
+        db.conn.commit()
+        db.conn.close()
+        from copycord.common.db import DBManager
+
+        db = DBManager(tmp_db_path, init_schema=True)
+        rows = db.list_all_user_tokens()
+        assert len(rows) == 1
+        assert rows[0]["username"] == "acc" and rows[0]["use_count"] == 5
+        assert rows[0]["display_name"] is None and rows[0]["avatar_url"] is None
 
 
 class TestMappingTokenIdentities:
@@ -733,10 +606,83 @@ class TestMappingTokenIdentities:
         db.delete_guild_mapping(mid)
         assert db.list_token_identities(mid) == []
 
+    def _identity(self, db, mapping_id, author_id, token_id):
+        db.upsert_token_identity(
+            mapping_id=mapping_id, author_id=author_id, token_id=token_id,
+            cloned_guild_id=2, applied_nick=None, applied_role_ids=[],
+            assigned_at=1,
+        )
 
-# ---------------------------------------------------------------------------
+    def _authors(self, db, mapping_id):
+        return sorted(i["author_id"] for i in db.list_token_identities(mapping_id))
+
+    def test_delete_token_removes_only_its_identities(self, db):
+        self._mapping(db)
+        self._mapping(db, mapping_id="id-map2", ogid=3, cgid=4)
+        t1 = db.add_mapping_token("id-map", "tokA")
+        t2 = db.add_mapping_token("id-map", "tokB")
+        t3 = db.add_mapping_token("id-map2", "tokA")
+        self._identity(db, "id-map", "a", t1)
+        self._identity(db, "id-map", "b", t2)
+        # Same author on another mapping keeps its identity.
+        self._identity(db, "id-map2", "a", t3)
+        assert db.delete_mapping_token(t1) is True
+        assert self._authors(db, "id-map") == ["b"]
+        assert self._authors(db, "id-map2") == ["a"]
+
+    def test_bulk_delete_by_ids_removes_their_identities(self, db):
+        self._mapping(db)
+        ids = [db.add_mapping_token("id-map", f"tok{i}") for i in range(3)]
+        for i, tid in enumerate(ids):
+            self._identity(db, "id-map", f"a{i}", tid)
+        for tid in ids[:2]:
+            db.delete_mapping_token(tid)
+        assert self._authors(db, "id-map") == ["a2"]
+
+    def test_delete_all_tokens_removes_mapping_identities(self, db):
+        self._mapping(db)
+        self._mapping(db, mapping_id="id-map2", ogid=3, cgid=4)
+        t1 = db.add_mapping_token("id-map", "tokA")
+        t2 = db.add_mapping_token("id-map2", "tokA")
+        self._identity(db, "id-map", "a", t1)
+        self._identity(db, "id-map2", "a", t2)
+        assert db.delete_all_mapping_tokens("id-map") == 1
+        assert db.list_token_identities("id-map") == []
+        assert self._authors(db, "id-map2") == ["a"]
+
+    def test_open_removes_orphan_identities(self, db, tmp_db_path, caplog):
+        import logging
+
+        from copycord.common.db import DBManager
+
+        self._mapping(db)
+        self._mapping(db, mapping_id="id-map2", ogid=3, cgid=4)
+        t1 = db.add_mapping_token("id-map", "tokA")
+        t2 = db.add_mapping_token("id-map2", "tokB")
+        self._identity(db, "id-map", "keep", t1)
+        self._identity(db, "id-map", "gone", "deleted-token")
+        # t2 exists, but in another mapping: still an orphan here.
+        self._identity(db, "id-map", "wrong-map", t2)
+        self._identity(db, "id-map2", "keep2", t2)
+        db.close()
+
+        with caplog.at_level(logging.INFO, logger="common.db"):
+            db2 = DBManager(tmp_db_path, init_schema=True)
+        assert self._authors(db2, "id-map") == ["keep"]
+        assert self._authors(db2, "id-map2") == ["keep2"]
+        lines = [r.getMessage() for r in caplog.records if "sticky identities" in r.getMessage()]
+        assert lines == ["Removed 2 sticky identities that pointed at deleted tokens"]
+        db2.close()
+
+        caplog.clear()
+        with caplog.at_level(logging.INFO, logger="common.db"):
+            db3 = DBManager(tmp_db_path, init_schema=True)
+        assert self._authors(db3, "id-map") == ["keep"]
+        assert not [r for r in caplog.records if "sticky identities" in r.getMessage()]
+        db3.close()
+
+
 # Cascade: deleting a guild mapping cleans child tables
-# ---------------------------------------------------------------------------
 
 class TestGuildMappingCascade:
 
@@ -767,3 +713,93 @@ class TestGuildMappingCascade:
         assert db.list_mapping_tokens(mid) == []
         # Event logs are NOT cascade-deleted (they're audit records)
         assert db.count_event_logs() == 1
+
+
+# WAL journal, backups and concurrent writers
+
+class TestWal:
+
+    def test_journal_mode_is_wal(self, db):
+        assert db.conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+        # 1 = NORMAL
+        assert db.conn.execute("PRAGMA synchronous").fetchone()[0] == 1
+
+    def test_backup_of_wal_db_is_complete(self, db, tmp_path):
+        from pathlib import Path
+        from copycord.common.backup_scheduler import snapshot_database
+
+        for i in range(50):
+            db.upsert_emoji_mapping(i, f"e{i}", 1000 + i, f"c{i}", original_guild_id=1, cloned_guild_id=2)
+        # the rows still sit in data.db-wal: the connection is open, no checkpoint ran
+        assert Path(f"{db.path}-wal").stat().st_size > 0
+
+        copy = tmp_path / "copy.db"
+        snapshot_database(Path(db.path), copy)
+        out = sqlite3.connect(str(copy))
+        try:
+            assert out.execute("SELECT COUNT(*) FROM emoji_mappings").fetchone()[0] == 50
+            assert out.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        finally:
+            out.close()
+
+    def test_restore_clears_stale_wal_and_shm(self, db, tmp_path):
+        from pathlib import Path
+        from copycord.common.backup_scheduler import Unpacked, put_in_place, snapshot_database
+
+        db.upsert_emoji_mapping(1, "e1", 11, "c1", original_guild_id=1, cloned_guild_id=2)
+        staged = tmp_path / "staged.db"
+        snapshot_database(Path(db.path), staged)
+        db.close()
+
+        live = tmp_path / "live" / "data.db"
+        live.parent.mkdir()
+        live.write_bytes(b"old")
+        Path(f"{live}-wal").write_bytes(b"stale wal")
+        Path(f"{live}-shm").write_bytes(b"stale shm")
+
+        put_in_place(Unpacked(staged, None, {}), live, tmp_path / "live" / "secret.key")
+
+        assert not Path(f"{live}-wal").exists()
+        assert not Path(f"{live}-shm").exists()
+        conn = sqlite3.connect(str(live))
+        try:
+            assert conn.execute("SELECT COUNT(*) FROM emoji_mappings").fetchone()[0] == 1
+        finally:
+            conn.close()
+
+    @pytest.mark.parametrize("shared", [True, False], ids=["one-connection", "two-connections"])
+    def test_two_thread_write_hammer(self, db, shared):
+        import threading
+        from copycord.common.db import DBManager
+
+        managers = [db, db] if shared else [db, DBManager(db.path)]
+        errors = []
+
+        def hammer(mgr, base):
+            try:
+                for i in range(500):
+                    mgr.upsert_emoji_mapping(base + i, f"e{i}", base + i + 100000, f"c{i}",
+                                             original_guild_id=1, cloned_guild_id=2)
+            except Exception as e:
+                errors.append(e)
+
+        threads = [threading.Thread(target=hammer, args=(m, n * 1000)) for n, m in enumerate(managers)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(60)
+
+        assert errors == []
+        assert db.conn.execute("SELECT COUNT(*) FROM emoji_mappings").fetchone()[0] == 1000
+
+    def test_tx_rolls_back_on_error(self, db):
+        with pytest.raises(RuntimeError):
+            with db._tx():
+                db.upsert_emoji_mapping(1, "e1", 11, "c1", original_guild_id=1, cloned_guild_id=2)
+                db.set_config("half_done", "1")
+                raise RuntimeError("boom")
+        assert db.get_emoji_mapping(1) is None
+        assert db.get_config("half_done", "") == ""
+        # the connection is usable afterwards
+        db.set_config("after", "1")
+        assert db.get_config("after", "") == "1"

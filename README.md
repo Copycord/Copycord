@@ -1,6 +1,6 @@
 _⭐️ Love Copycord? Give us a star and join the conversation in our Discord community!_
 
-# <img width="24px" src="logo/logo.png" alt="Copycord"></img> Copycord
+# <img width="24px" src="assets/logo.png" alt="Copycord"></img> Copycord
 
 ![Version](https://img.shields.io/github/v/release/Copycord/Copycord?logo=git&label=version&color=blue)
 ![Total Downloads](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fghcr-badge.elias.eu.org%2Fapi%2FCopycord%2FCopycord%2Fcopycord&query=%24.downloadCount&style=flat&logo=docker&label=Total%20Downloads&color=blue)
@@ -48,12 +48,12 @@ Copycord is the ultimate Discord server mirroring tool. Effortlessly clone multi
 >
 > <details>
 > <summary><b>Multi-Server Cloning</b></summary>
-> Instantly mirror categories, channels, and message history from target servers—with the option to include roles, emojis, and stickers, and much more, all fully controlled through the web UI.
+> Instantly mirror categories, channels, and message history from target servers, with the option to include roles, emojis, and stickers, and much more, all fully controlled through the web UI.
 > </details>
 >
 > <details>
 > <summary><b>Forward Messages to External Services</b></summary>
-> Create custom rules with flexible filters, then forward matching messages instantly in real time to Telegram, Pushover, and more—so you never miss an important message or notification again.
+> Create custom rules with flexible filters, then forward matching messages instantly in real time to Telegram, Pushover, and more, so you never miss an important message or notification again.
 > </details>
 >
 > <details>
@@ -63,7 +63,7 @@ Copycord is the ultimate Discord server mirroring tool. Effortlessly clone multi
 >
 > <details>
 > <summary><b>Send Messages as Real Users</b></summary>
-> Optionally deliver cloned messages through real user accounts instead of webhooks, so posts appear to come from genuine members—pin each source author to their own account and mirror their nickname and roles so it looks just like them.
+> Optionally deliver cloned messages through real user accounts instead of webhooks, so posts appear to come from genuine members. Pin each source author to their own account and mirror their nickname and roles so it looks just like them.
 > </details>
 >
 > <details>
@@ -113,75 +113,65 @@ Copycord is the ultimate Discord server mirroring tool. Effortlessly clone multi
 
 ## Quick Start
 
-> [!TIP]
-> For full setup instructions, configuration options, slash commands, and more — visit the **[Copycord Documentation](https://copycord.github.io/Copycord/)**.
+### What you need
 
-### Prerequisites
+- A computer running Linux, macOS or Windows
+- A Discord bot token and a Discord user token ([how to get them](https://copycord.github.io/Copycord/docs/getting-started/discord-setup))
 
-- [Docker](https://www.docker.com/products/docker-desktop) (recommended) or the manual installer
-- A Discord Bot Token + a Discord User Token
+### Install
 
-### Docker Install
+Linux and macOS:
 
-1. Create a folder with this `docker-compose.yml`:
-
-```yaml
-services:
-  admin:
-    image: ghcr.io/copycord/copycord:v3.28.0
-    container_name: copycord-admin
-    environment:
-      - ROLE=admin
-      - PASSWORD=copycord # change or comment out to disable login
-    ports:
-      - '8080:8080'
-    volumes:
-      - ./data:/data
-    restart: unless-stopped
-
-  server:
-    image: ghcr.io/copycord/copycord:v3.28.0
-    container_name: copycord-server
-    environment:
-      - ROLE=server
-    volumes:
-      - ./data:/data
-    depends_on:
-      - admin
-    restart: unless-stopped
-
-  client:
-    image: ghcr.io/copycord/copycord:v3.28.0
-    container_name: copycord-client
-    environment:
-      - ROLE=client
-    volumes:
-      - ./data:/data
-    depends_on:
-      - admin
-    restart: unless-stopped
+```bash
+curl -fsSL https://raw.githubusercontent.com/Copycord/Copycord/main/install.sh | sh
 ```
 
-2. Run `docker compose up -d` and open **http://localhost:8080**
+Windows (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/Copycord/Copycord/main/install.ps1 | iex
+```
+
+The installer sets up everything Copycord needs. Run again, it stops when that version is already installed; `--force` (`-Force` on Windows) reinstalls.
+
+### Start
+
+```bash
+copycord run
+```
+
+Open **http://localhost:8080**, log in with the password the installer showed at the end, and add your tokens in the dashboard. That's it.
+
+To keep Copycord running in the background, run `copycord service install`.
+
+> [!IMPORTANT]
+> The installer makes up a random dashboard password and shows it once. It is saved as `PASSWORD` in `~/.copycord/.env` (`%USERPROFILE%\.copycord\.env` on Windows); `copycord config get PASSWORD --show-secrets` prints it again. To pick your own, run `copycord config set PASSWORD 'your-new-password'`, then `copycord restart`.
+>
+> The dashboard is only reachable from this computer. To open it from other devices, set your own `PASSWORD` and `DASHBOARD_HOST=0.0.0.0` in the same file. Copycord will not start with that address while the password is still `copycord`.
+
+The [Quick Start guide](https://copycord.github.io/Copycord/docs/getting-started/quick-start) walks through every step.
+
+### Docker (advanced)
+
+If you already run your apps in containers, see [Docker Install](https://copycord.github.io/Copycord/docs/getting-started/docker-install).
 
 > [!WARNING]
-> Copycord uses self-bot functionality, which is against Discord's Terms of Service and could lead to account suspension or termination. While uncommon, we strongly recommend using an alternate account to minimize risk.
+> Copycord uses self-bot functionality, which is against Discord's Terms of Service and could lead to account suspension or termination. We strongly recommend using an alternate account.
 
 ## Documentation
 
-Visit the **[Copycord Docs](https://copycord.github.io/Copycord/)** for:
+The **[Copycord Docs](https://copycord.github.io/Copycord/)** cover:
 
-- [Getting Started](https://copycord.github.io/Copycord/docs/getting-started/prerequisites) — Prerequisites, Discord setup, installation
-- [Web Dashboard](https://copycord.github.io/Copycord/docs/dashboard/overview) — Managing mappings, filters, backfills, forwarding
-- [Slash Commands](https://copycord.github.io/Copycord/docs/commands/overview) — Full command reference
-- [Configuration](https://copycord.github.io/Copycord/docs/configuration/cloning-options) — All cloning options explained
-- [Features](https://copycord.github.io/Copycord/docs/features/message-cloning) — How cloning, syncing, and forwarding work
+- [Getting Started](https://copycord.github.io/Copycord/docs/getting-started/quick-start): installing and first run
+- [Web Dashboard](https://copycord.github.io/Copycord/docs/dashboard/overview): mappings, filters, history import, forwarding
+- [Slash Commands](https://copycord.github.io/Copycord/docs/commands/overview): every command
+- [Configuration](https://copycord.github.io/Copycord/docs/configuration/cloning-options): all cloning options
+- [Command Line](https://copycord.github.io/Copycord/docs/cli): start, stop, update and settings
+- [Upgrading from v3](https://copycord.github.io/Copycord/docs/getting-started/upgrading-from-v3)
 
 ## Contributing & Support
 
-Feel free to [open an issue](https://github.com/Copycord/Copycord/issues) if you hit any road bumps or want to request new features.
-
-We appreciate all contributions — see the [Contributing Guide](https://copycord.github.io/Copycord/docs/contributing) for development setup instructions.
+[Open an issue](https://github.com/Copycord/Copycord/issues) if you hit a problem or want to request a feature. Contributions are welcome: see the [Contributing Guide](https://copycord.github.io/Copycord/docs/contributing).
 
 ## Buy me a coffee
 

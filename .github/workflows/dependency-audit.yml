@@ -13,33 +13,31 @@ jobs:
   python-audit:
     name: Python dependency audit
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        component: [admin, server, client]
     steps:
       - uses: actions/checkout@v6
 
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.11"
+          python-version-file: .python-version
 
       - name: Install pip-audit
         run: pip install pip-audit
 
-      - name: Audit ${{ matrix.component }} dependencies
+      - name: Audit dependencies (pyproject.toml)
         id: audit
+        env:
+          COPYCORD_SKIP_FRONTEND: "1"
         run: |
-          pip-audit -r code/${{ matrix.component }}/requirements.txt -f json 2>/dev/null \
+          pip-audit . -f json 2>/dev/null \
             | tee /tmp/audit.json || true
-          pip-audit -r code/${{ matrix.component }}/requirements.txt 2>&1 \
+          pip-audit . 2>&1 \
             | tee /tmp/audit.txt
         continue-on-error: true
 
       - name: Job summary
         if: always()
         run: |
-          echo "## Python Dependency Audit — ${{ matrix.component }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "## Python Dependency Audit" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
 
           if grep -q "No known vulnerabilities found" /tmp/audit.txt 2>/dev/null; then
@@ -67,11 +65,11 @@ jobs:
 
       - uses: actions/setup-node@v6
         with:
-          node-version: "20"
+          node-version-file: .nvmrc
 
       - name: Install & audit
         id: npm-audit
-        working-directory: code/admin/frontend
+        working-directory: src/copycord/admin/web
         run: |
           npm ci
           npm audit --omit=dev 2>&1 | tee /tmp/npm-audit.txt

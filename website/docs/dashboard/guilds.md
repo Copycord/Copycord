@@ -1,52 +1,30 @@
 ---
-sidebar_position: 3
 title: Guilds
 ---
 
 # Guilds
 
-The **Guilds** page lists all Discord servers your self-bot (client) is a member of. Both the **server** and **client** bots must be running for this page to load — if either is stopped, the guild list will be empty.
+The **Guilds** page lists the Discord servers your user account (the client) is in. Use it to look up a server's details or to export its messages.
 
-## Server list
+The page loads once both the server bot and the client are running.
 
-The page displays a card for each guild your self-bot account is in, showing the server name and icon.
+## Find a server
 
-Click on any guild card to see two options:
+Each server has a card with its name and icon.
 
-- **View Details** — Opens a popup with guild information (server name, member count, owner ID)
-- **Export Messages** — Opens the export modal to extract messages from that server
+- To filter the cards by name, type in **Search guilds**.
+- To reverse the order, click the sort button.
 
-## Export messages
+## View a server's details
 
-The export tool extracts messages from a source server with granular filtering options.
+1. Open the menu on the server's card.
+2. Click **View details**.
 
-### Options
+**Guild details** opens with the server's information, such as its member count, owner ID, creation date and description.
 
-| Option | Description |
-|--------|-------------|
-| **Channel ID** | Export only a specific channel (leave blank for all channels) |
-| **Filter by User ID** | Export only messages from a specific user |
-| **Forward to webhook** | Send each exported message to a Discord webhook in real time |
-| **Date Range** | Filter by "After" and "Before" dates |
-| **Download media** | Save attachments locally (images, videos, audio, other files) |
+## Export a server's messages
 
-### Filters
+1. Open the menu on the server's card.
+2. Click **Export messages**.
 
-The **Filters** section lets you narrow down which messages are exported:
-
-- Content types: text, embeds, attachments, links, emojis, stickers, mentions
-- Attachment types: images, videos, audio, other
-- Message types: replies, bot messages, system messages, pinned messages
-- Thread types: threads, forum threads, private threads
-- Keyword search: include only messages containing a specific word
-- Minimum message length and minimum total reactions
-
-### Output
-
-- **JSON file** — Saved to `/data/exports/<guild_id>/<timestamp>/messages.json` with all matched messages
-- **Webhook forwarding** — Each message is forwarded to the provided webhook URL with a small delay between sends
-- **Media files** — Downloaded attachments are organized by type in `/data/exports/<guild_id>/<timestamp>/media/`
-
-:::info
-Only one export per guild can run at a time. Exports run asynchronously — you can close the modal and the export continues in the background.
-:::
+The **Tasks** page opens with the [Export messages](/docs/dashboard/exports#export-messages) form and the server already picked. Fill in the form and start the export; its run page shows the progress and a download link for the JSON file.

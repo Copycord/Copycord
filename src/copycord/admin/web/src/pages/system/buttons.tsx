@@ -1,0 +1,90 @@
+// The System page's ghost buttons, which the shared Button does not cover: a
+// ghost styled download link, a 13px label on <button> elements, and a ghost
+// button that turns red on hover. Classes follow components/ui/Button.tsx.
+
+import type { AnchorHTMLAttributes, ButtonHTMLAttributes } from "react";
+import { BUSY_HOST, BusyContent, cx } from "../../components/ui";
+import { DANGER_OUTLINE } from "../../components/ui/Button";
+
+// Only the loading spinner gets a gap.
+const BASE =
+  "inline-flex min-h-[42px] items-center justify-center has-[svg]:gap-2 rounded-control border border-border bg-wash-4 " +
+  "px-4 py-2.5 font-semibold leading-none text-accent no-underline select-none outline-none " +
+  "transition duration-200 focus-visible:ring-2 focus-visible:ring-accent/60";
+
+const LIFT =
+  "hover:-translate-y-0.5 hover:border-accent/30 hover:bg-line-1 hover:shadow-soft active:translate-y-0 active:scale-[0.97]";
+
+/** The card collapse button and its chevron. */
+export const CHEV_BUTTON =
+  "inline-flex size-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-btn border border-border " +
+  "bg-wash-4 text-[14px] font-semibold leading-none text-accent outline-none transition duration-200 " +
+  "focus-visible:ring-2 focus-visible:ring-accent/60 hover:-translate-y-0.5 hover:border-accent/30 " +
+  "hover:bg-line-1 hover:shadow-soft";
+export const CHEV = "inline-block text-[16px] leading-none text-accent";
+
+export interface LinkButtonProps extends AnchorHTMLAttributes<HTMLAnchorElement> {
+  /** Drops the href and greys the link out. */
+  disabled?: boolean;
+  /** Keep full opacity while disabled. */
+  keepOpacity?: boolean;
+}
+
+export function LinkButton({ disabled = false, keepOpacity = false, href, className, children, ...rest }: LinkButtonProps) {
+  return (
+    <a
+      href={disabled ? undefined : href}
+      aria-disabled={disabled || undefined}
+      className={cx(
+        BASE,
+        "text-sm",
+        disabled ? cx("pointer-events-none cursor-not-allowed", !keepOpacity && "opacity-55") : cx("cursor-pointer", LIFT),
+        className,
+      )}
+      {...rest}
+    >
+      {children}
+    </a>
+  );
+}
+
+export interface GhostButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+  /** 13px label. */
+  compact?: boolean;
+  /** Red text and border on hover. */
+  danger?: boolean;
+  loading?: boolean;
+}
+
+export function GhostButton({
+  compact = false,
+  danger = false,
+  loading = false,
+  disabled,
+  type = "button",
+  className,
+  children,
+  ...rest
+}: GhostButtonProps) {
+  return (
+    <button
+      type={type}
+      disabled={disabled || loading}
+      aria-busy={loading || undefined}
+      className={cx(
+        BASE,
+        compact ? "text-[13px]" : "text-sm",
+        "cursor-pointer disabled:cursor-not-allowed",
+        danger
+          ? DANGER_OUTLINE
+          : "enabled:hover:-translate-y-0.5 enabled:hover:border-accent/30 enabled:hover:bg-line-1 enabled:hover:shadow-soft " +
+              "enabled:active:translate-y-0 enabled:active:scale-[0.97] disabled:opacity-55",
+        loading && BUSY_HOST,
+        className,
+      )}
+      {...rest}
+    >
+      <BusyContent busy={loading}>{children}</BusyContent>
+    </button>
+  );
+}

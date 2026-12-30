@@ -1,18 +1,13 @@
 """
 Recognising a dead proxy so the client rotates instead of giving up.
 
-A 502 from the proxy at startup killed the client outright: it logged
-"Unexpected error while running client" and shut down, rather than trying
-another route. Two separate reasons the check missed it.
-
-The client already knows how to rotate on a proxy failure. It just never got
-told that this was one.
+A 502 from the proxy at startup must not end in "Unexpected error while
+running client" and a shutdown. The client already rotates on a proxy
+failure; these tests check that such errors are recognised as one.
 """
 import pytest
 
-pytest.importorskip("discord", reason="client module needs a discord library")
-
-import client.client as cc  # noqa: E402
+import copycord.client.client as cc  # noqa: E402
 
 _is_proxy_error = cc.ClientListener._is_proxy_error
 
@@ -30,10 +25,9 @@ def _chained(inner: BaseException, outer: BaseException) -> BaseException:
 
 class TestTheReportedCrash:
     def test_an_attributeerror_over_a_curl_failure_is_a_proxy_error(self):
-        # What actually reached us. curl_cffi fails the CONNECT tunnel;
-        # discord.py's retry path then reads self.ws.sequence, but on the
-        # first failed dial self.ws is still None, so the AttributeError is
-        # what propagates and the real cause survives only as __context__.
+        # curl_cffi fails the CONNECT tunnel; the retry path then reads
+        # self.ws.sequence while self.ws is still None, so the AttributeError
+        # propagates and the real cause survives only as __context__.
         from curl_cffi.curl import CurlError
 
         exc = _chained(
@@ -46,7 +40,7 @@ class TestTheReportedCrash:
 
     def test_a_bare_curl_error_is_a_proxy_error(self):
         # CurlError inherits from Exception, not OSError, so an isinstance
-        # test against the socket error types never matched it -- even though
+        # test against the socket error types does not match it, even though
         # curl_cffi raises it for every gateway dial through a dead proxy.
         from curl_cffi.curl import CurlError
 
@@ -79,7 +73,7 @@ class TestWhatItMustNotSwallow:
         assert _is_proxy_error(None, ValueError("bad value")) is False
 
     def test_an_unrelated_attributeerror_is_left_alone(self):
-        # The fix keys on the chained cause, not on AttributeError itself.
+        # Detection keys on the chained cause, not on AttributeError itself.
         exc = AttributeError("'Foo' object has no attribute 'bar'")
         assert _is_proxy_error(None, exc) is False
 
@@ -124,7 +118,7 @@ class TestMaskedProxiesAreDistinguishable:
     """Rotating-proxy pools differ only in the credentials.
 
     Every entry shares a host and port and carries its own session id, so
-    masking the credentials alone printed all of them identically and a
+    masking the credentials alone would print all of them identically and a
     rotation log could not be told from a loop on one dead proxy.
     """
 
@@ -138,18 +132,18 @@ class TestMaskedProxiesAreDistinguishable:
     )
 
     def test_two_sessions_on_one_host_look_different(self):
-        from client.proxy_rotator import _mask_proxy_url
+        from copycord.client.proxy_rotator import _mask_proxy_url
 
         assert _mask_proxy_url(self.A) != _mask_proxy_url(self.B)
 
     def test_the_same_proxy_always_looks_the_same(self):
         # Otherwise a log cannot be read as "back on the one from earlier".
-        from client.proxy_rotator import _mask_proxy_url
+        from copycord.client.proxy_rotator import _mask_proxy_url
 
         assert _mask_proxy_url(self.A) == _mask_proxy_url(self.A)
 
     def test_no_credentials_reach_the_log(self):
-        from client.proxy_rotator import _mask_proxy_url
+        from copycord.client.proxy_rotator import _mask_proxy_url
 
         out = _mask_proxy_url(self.A)
         assert "pH4sVLL1oZpRHPGQ" not in out
@@ -157,83 +151,8 @@ class TestMaskedProxiesAreDistinguishable:
         assert "eu-1.nodeproxies.xyz:8080" in out
 
     def test_a_proxy_without_credentials_still_gets_a_marker(self):
-        from client.proxy_rotator import _mask_proxy_url
+        from copycord.client.proxy_rotator import _mask_proxy_url
 
         out = _mask_proxy_url("http://1.2.3.4:8080")
         assert "1.2.3.4:8080" in out
         assert out != "http://1.2.3.4:8080"
-
-
-class TestTheHandledReconnectFilter:
-    """discord.py logs every failed dial at ERROR with a full traceback.
-
-    Against a lossy proxy pool that is forty lines per dead proxy for a
-    condition we already recover from, burying our own rotation line. The
-    filter drops only that record, and only when we are handling it.
-    """
-
-    def _record(self, exc, msg="Attempting a reconnect in 0.35s"):
-        import logging
-        import sys
-
-        try:
-            raise exc
-        except BaseException:
-            info = sys.exc_info()
-        return logging.LogRecord(
-            "discord.client", logging.ERROR, __file__, 1, msg, None, info
-        )
-
-    def _filter(self):
-        return cc._HandledReconnectFilter()
-
-    def test_a_proxy_reconnect_is_dropped(self):
-        from curl_cffi.curl import CurlError
-
-        exc = _chained(
-            CurlError("curl: (7) CONNECT tunnel failed, response 502."),
-            AttributeError("'NoneType' object has no attribute 'sequence'"),
-        )
-        assert self._filter().filter(self._record(exc)) is False
-
-    def test_a_reconnect_for_another_reason_is_kept(self):
-        # Suppressing every reconnect would hide real gateway trouble behind
-        # silence, which is worse than the noise it removes.
-        assert self._filter().filter(self._record(ValueError("real bug"))) is True
-
-    def test_other_messages_from_that_logger_are_kept(self):
-        from curl_cffi.curl import CurlError
-
-        rec = self._record(
-            CurlError("curl: (7) CONNECT tunnel failed"),
-            msg="Websocket closed unexpectedly",
-        )
-        assert self._filter().filter(rec) is True
-
-    def test_a_record_with_no_exception_is_kept(self):
-        import logging
-
-        rec = logging.LogRecord(
-            "discord.client",
-            logging.ERROR,
-            __file__,
-            1,
-            "Attempting a reconnect in 0.35s",
-            None,
-            None,
-        )
-        assert self._filter().filter(rec) is True
-
-    def test_it_is_attached_to_the_library_logger(self):
-        import logging
-
-        names = [
-            type(f).__name__ for f in logging.getLogger("discord.client").filters
-        ]
-        assert "_HandledReconnectFilter" in names
-
-    def test_our_own_logger_is_not_filtered(self):
-        # The rotation lines are the ones worth reading; they must survive.
-        import logging
-
-        assert logging.getLogger("client").filters == []

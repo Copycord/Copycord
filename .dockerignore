@@ -1,0 +1,49 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.whl
+*.egg-info/
+.venv/
+venv/
+*.log
+*.tmp
+*.bak
+*.old
+
+# Node / Frontend
+src/copycord/admin/web/node_modules/
+src/copycord/admin/web/.vite/
+src/copycord/admin/web/.cache/
+src/copycord/admin/web/dist/       
+
+# Project-specific
+/data
+/backup
+config/
+tmp/
+build/
+dist/
+compose.yml
+
+# OS / Editor junk
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.vscode/
+.idea/
+
+# Archives / Backups
+*.zip
+*.tar
+*.gz
+*.rar
+*.7z
+
+# Git / Docker
+# .git stays in the context: only the pybuild stage copies it, to compute the
+# dev version. The runtime stage never does.
+.gitattributes
+.dockerignore

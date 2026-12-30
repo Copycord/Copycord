@@ -1,0 +1,729 @@
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ToastProvider } from "../../components/Toast";
+import type { TaskRun, TaskStep, TaskType } from "../../types/tasks";
+import { ReportPanel } from "./ReportPanel";
+import { RunDetail, RunHeader, RunSummary, RunView } from "./RunDetail";
+import { runConfirm } from "./RunList";
+import { stepCounts } from "./Outcome";
+import { StepList, orderSteps } from "./StepList";
+import {
+  BUSY,
+  FADE_IN,
+  INPUTS_LIST,
+  OVERVIEW,
+  RUN_HEAD_ROW,
+  RUN_TITLE_ROW,
+  RunDetailSkeleton,
+  STEP_ROW,
+} from "./TasksSkeleton";
+
+const BACKFILL: TaskType = { key: "backfill_channels", title: "Backfill channels", description: "", inputs_schema: {}, active: 0, total: 0 };
+
+function makeRun(over: Partial<TaskRun> = {}): TaskRun {
+  return {
+    id: "4f2a9c1e7b3d4e5f8a6b0c2d1e3f5a7b",
+    type: "backfill_channels",
+    number: 12,
+    title: "Backfill #general",
+    context: { label: "Main mapping", mapping_id: "m1", guild_id: "g1" },
+    status: "success",
+    trigger: "manual",
+    actor: "admin",
+    inputs: {
+      mapping_id: "m1",
+      channel_ids: ["c1", "c2"],
+      category_ids: [],
+      range: { mode: "last_n", last_n: 500 },
+      ignore_cloned: false,
+      mode: "resume",
+    },
+    created_at: "2026-10-14T18:00:00Z",
+    started_at: "2026-10-14T18:00:01Z",
+    finished_at: "2026-10-14T18:00:49Z",
+    error: null,
+    summary: { success: 2, failed: 0, delivered: 1234 },
+    seq: 3,
+    steps: [
+      { key: "c1", title: "#general", state: "running", done: 1234, total: 5000 },
+      { key: "c2", title: "#news", state: "queued", queue_position: 3 },
+    ],
+    log_lines: [{ seq: 1, ts: "2026-10-14T18:00:01Z", level: "info", step: null, msg: "Starting" }],
+    report: null,
+    ...over,
+  };
+}
+
+function Where() {
+  const loc = useLocation();
+  return <div data-testid="where">{loc.pathname + loc.search}</div>;
+}
+
+function renderHeader(run: TaskRun) {
+  return render(
+    <ToastProvider>
+      <MemoryRouter initialEntries={["/tasks/runs/4f2a9c1e7b3d4e5f8a6b0c2d1e3f5a7b"]}>
+        <Routes>
+          <Route path="*" element={<><RunHeader run={run} typeTitle="Backfill channels" /><Where /></>} />
+        </Routes>
+      </MemoryRouter>
+    </ToastProvider>,
+  );
+}
+
+function renderView(run: TaskRun, type: TaskType | undefined = BACKFILL) {
+  return render(
+    <MemoryRouter initialEntries={["/tasks/runs/4f2a9c1e7b3d4e5f8a6b0c2d1e3f5a7b"]}>
+      <RunView run={run} type={type} />
+    </MemoryRouter>,
+  );
+}
+
+const text = (el: Element | null | undefined) => (el?.textContent ?? "").trim();
+const pairs = (dl: Element | null) =>
+  dl ? Array.from(dl.querySelectorAll("dt")).map((dt) => [text(dt), text(dt.nextElementSibling)]) : [];
+
+/** The page as a reader sees it: the header, then each card in order with what it holds. */
+function outline(root: HTMLElement) {
+  const header = root.querySelector("header")!;
+  return {
+    header: {
+      crumbs: Array.from(header.querySelectorAll("nav a")).map(text),
+      title: text(header.querySelector("h2")),
+      number: text(header.querySelector("h2 + span")),
+      status: within(header).getByTestId("run-status").getAttribute("aria-label"),
+      meta: text(within(header).getByTestId("run-meta")),
+      actions: within(header).getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? text(b)),
+    },
+    cards: Array.from(root.querySelectorAll("section[aria-label]")).map((s) => {
+      const name = s.getAttribute("aria-label");
+      if (name === "Summary") {
+        const inputs = s.querySelector("details")!;
+        return {
+          name,
+          title: text(s.querySelector("h3")),
+          hero: text(s.querySelector("[data-testid=run-hero]")),
+          bar: s.querySelector("[role=progressbar]")?.getAttribute("aria-label") ?? null,
+          counts: text(s.querySelector("[data-testid=run-counts]")),
+          inputs: { summary: text(inputs.querySelector("summary")), open: inputs.open, rows: pairs(inputs.querySelector("dl[aria-label=Inputs]")) },
+        };
+      }
+      if (name === "Steps") {
+        return {
+          name,
+          title: text(s.querySelector("h3")),
+          filter: text(s.querySelector("button[aria-haspopup=listbox]")?.firstElementChild),
+          headParts: s.firstElementChild!.children.length,
+          rows: Array.from(s.querySelectorAll("li")).map((li) => [
+            li.querySelector("[role=img]")?.getAttribute("aria-label"),
+            text(li.querySelector(".font-medium")),
+            li.querySelector("[role=progressbar]") ? "bar" : "",
+            text(li.lastElementChild),
+          ]),
+        };
+      }
+      const details = s.querySelector("details");
+      return { name, summary: text(s.querySelector("summary")), open: details?.open };
+    }),
+  };
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("RunHeader", () => {
+  const menuItems = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(screen.getByRole("button", { name: "Run actions" }));
+    return within(screen.getByRole("menu")).getAllByRole("menuitem").map((b) => b.textContent);
+  };
+
+  it("shows the breadcrumb, the status glyph, title, number and the actions menu on one line, the meta line under it", () => {
+    renderHeader(makeRun());
+    expect(screen.getByRole("link", { name: "All tasks" })).toHaveAttribute("href", "/tasks");
+    expect(screen.getByRole("link", { name: "Backfill channels" })).toHaveAttribute("href", "/tasks?type=backfill_channels");
+    expect(screen.getByRole("heading", { level: 2, name: "Backfill channels" })).toBeInTheDocument();
+    expect(screen.getByText("#12")).toBeInTheDocument();
+    // The one glyph stands before the title and alone carries the status, its word in its label and title; no badge.
+    const glyphs = screen.getAllByRole("img", { hidden: true }).filter((g) => g.hasAttribute("data-status"));
+    expect(glyphs).toEqual([screen.getByTestId("run-status")]);
+    expect(glyphs[0]).toHaveAccessibleName("Success");
+    expect(glyphs[0]).toHaveAttribute("title", "Success");
+    expect(glyphs[0]!.parentElement!.className).toBe(RUN_TITLE_ROW);
+    expect(glyphs[0]!.nextElementSibling).toBe(screen.getByRole("heading", { level: 2 }));
+    expect(screen.queryByText("Success")).toBeNull();
+    // The menu button sits on the title's row; a finished run has no Cancel run.
+    const row = screen.getByRole("heading", { level: 2 }).closest(`[class^="${RUN_HEAD_ROW}"]`)!;
+    expect(within(row as HTMLElement).getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? text(b))).toEqual(["Run actions"]);
+  });
+
+  it("a finished run's menu: Copy run ID, Download report when there is one, then Delete apart, never Cancel run", async () => {
+    const user = userEvent.setup();
+    renderHeader(makeRun({ report: { summary: { delivered: 1 } } }));
+    expect(await menuItems(user)).toEqual(["Copy run ID", "Download report", "Delete"]);
+    const del = within(screen.getByRole("menu")).getByRole("menuitem", { name: "Delete" });
+    expect(del).toHaveClass("text-danger");
+    expect(del.previousElementSibling).toHaveAttribute("role", "separator");
+  });
+
+  it("an active run shows Cancel run as a button beside the menu, and the menu has no Delete; no report, no Download report", async () => {
+    for (const status of ["running", "queued"] as const) {
+      const user = userEvent.setup();
+      const view = renderHeader(makeRun({ status, finished_at: null }));
+      const row = screen.getByRole("heading", { level: 2 }).closest(`[class^="${RUN_HEAD_ROW}"]`) as HTMLElement;
+      expect(within(row).getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? text(b))).toEqual(["Cancel run", "Run actions"]);
+      expect(await menuItems(user)).toEqual(["Copy run ID"]);
+      view.unmount();
+    }
+  });
+
+  it("copies the full run id from the menu and from the Run ID cell", async () => {
+    const user = userEvent.setup();
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    render(
+      <ToastProvider>
+        <MemoryRouter>
+          <RunView run={makeRun()} type={BACKFILL} />
+        </MemoryRouter>
+      </ToastProvider>,
+    );
+    await user.click(screen.getByRole("button", { name: "Run actions" }));
+    await user.click(screen.getByRole("menuitem", { name: "Copy run ID" }));
+    expect(writeText).toHaveBeenLastCalledWith("4f2a9c1e7b3d4e5f8a6b0c2d1e3f5a7b");
+    expect(await screen.findByText("Run ID copied")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Copy run ID" }));
+    expect(writeText).toHaveBeenCalledTimes(2);
+    expect(writeText).toHaveBeenLastCalledWith("4f2a9c1e7b3d4e5f8a6b0c2d1e3f5a7b");
+  });
+
+  it("cancels an active run after the confirm", async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn(async () => Response.json({ ok: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    renderHeader(makeRun({ status: "running", finished_at: null }));
+    await user.click(screen.getByRole("button", { name: "Cancel run" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Cancel Backfill channels #12?")).toBeInTheDocument();
+    // The list's menu asks the same, word for word.
+    expect(within(dialog).getByText(runConfirm("cancel", "x").body as string)).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Keep running" })).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Cancel run" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("/api/tasks/runs/4f2a9c1e7b3d4e5f8a6b0c2d1e3f5a7b/cancel");
+    expect(init.method).toBe("POST");
+    expect(await screen.findByText("Cancelling Backfill channels #12")).toBeInTheDocument();
+  });
+
+  it("does nothing when the cancel confirm is dismissed", async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn(async () => Response.json({ ok: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    renderHeader(makeRun({ status: "running", finished_at: null }));
+    await user.click(screen.getByRole("button", { name: "Cancel run" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Keep running" }));
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("deletes a finished run after the confirm and goes back to /tasks", async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn(async () => new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+    renderHeader(makeRun());
+    await user.click(screen.getByRole("button", { name: "Run actions" }));
+    await user.click(screen.getByRole("menuitem", { name: "Delete" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Delete Backfill channels #12?")).toBeInTheDocument();
+    expect(within(dialog).getByText(runConfirm("delete", "x").body as string)).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Keep" })).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent(/^\/tasks$/));
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("/api/tasks/runs/4f2a9c1e7b3d4e5f8a6b0c2d1e3f5a7b");
+    expect(init.method).toBe("DELETE");
+    expect(await screen.findByText("Deleted Backfill channels #12")).toBeInTheDocument();
+  });
+
+  it("replaces the deleted run's page in history, so Back does not return to it", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 204 })));
+    function Back() {
+      const navigate = useNavigate();
+      return <button onClick={() => void navigate(-1)}>Back</button>;
+    }
+    render(
+      <ToastProvider>
+        <MemoryRouter initialEntries={["/tasks?type=backfill_channels", "/tasks/runs/4f2a9c1e7b3d4e5f8a6b0c2d1e3f5a7b"]} initialIndex={1}>
+          <Routes>
+            <Route path="*" element={<><RunHeader run={makeRun()} typeTitle="Backfill channels" /><Where /><Back /></>} />
+          </Routes>
+        </MemoryRouter>
+      </ToastProvider>,
+    );
+    await user.click(screen.getByRole("button", { name: "Run actions" }));
+    await user.click(screen.getByRole("menuitem", { name: "Delete" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent(/^\/tasks$/));
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/tasks?type=backfill_channels"));
+  });
+
+  it("keeps Delete when the confirm is dismissed", async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn(async () => new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+    renderHeader(makeRun());
+    await user.click(screen.getByRole("button", { name: "Run actions" }));
+    await user.click(screen.getByRole("menuitem", { name: "Delete" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Keep" }));
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(screen.getByTestId("where")).toHaveTextContent("/tasks/runs/4f2a9c1e7b3d4e5f8a6b0c2d1e3f5a7b");
+  });
+});
+
+describe("Run page structure", () => {
+  it("a two step run: header, then Summary, Steps and a collapsed Report in one column, no log", () => {
+    const { container } = renderView(makeRun({ status: "running", finished_at: null }));
+    expect(outline(container)).toEqual({
+      header: {
+        crumbs: ["All tasks", "Backfill channels"],
+        title: "Backfill channels",
+        number: "#12",
+        status: "Running",
+        meta: expect.stringMatching(/^Manual · admin·[^·]+·\d[^·]*·Main mapping·4f2a9c1e$/),
+        actions: ["Cancel run", "Run actions", "Copy run ID"],
+      },
+      cards: [
+        {
+          name: "Summary",
+          title: "",
+          hero: "1,234messages delivered",
+          bar: "0 of 2 steps finished",
+          counts: "1 running · 1 queued",
+          inputs: {
+            summary: "›Inputs",
+            open: false,
+            rows: [
+              ["Mapping", "Main mapping"],
+              ["Channels", "#general#news"],
+              ["Categories", "0 categories"],
+              ["Range", "Last 500 messages"],
+              ["Ignore cloned", "No"],
+              ["Mode", "Resume previous"],
+            ],
+          },
+        },
+        {
+          name: "Steps",
+          title: "Steps",
+          filter: "Status: All",
+          headParts: 2,
+          // The glyph's label, the title, the running bar, the note last: no state word.
+          rows: [
+            ["Running", "#general", "bar", "1,234 / 5,000"],
+            ["Queued", "#news", "", "Queued #3"],
+          ],
+        },
+        { name: "Report", summary: "›Report (JSON)", open: false },
+      ],
+    });
+    // No log anywhere, and the cards stack in one column with no sidebar.
+    expect(screen.queryByRole("log")).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Log" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Starting")).not.toBeInTheDocument();
+    const body = screen.getByRole("region", { name: "Summary" }).parentElement!;
+    expect(body.className).not.toMatch(/grid/);
+    expect(Array.from(body.children).map((c) => c.getAttribute("aria-label"))).toEqual(["Summary", "Steps", "Report"]);
+  });
+
+  it("fades in only what stood as bars in the skeleton, and dims the held run while a refetch is out", () => {
+    const run = makeRun({ status: "running", finished_at: null });
+    const { container, rerender } = renderView(run);
+    const fades = (el: Element | null) => (el?.getAttribute("class") ?? "").includes(FADE_IN);
+    const header = container.querySelector("header")!;
+    expect(fades(screen.getByTestId("run-status"))).toBe(true);
+    expect(fades(header.querySelector("h2 + span"))).toBe(true);
+    expect(fades(screen.getByTestId("run-started"))).toBe(true);
+    expect(fades(screen.getByTestId("run-duration"))).toBe(true);
+    expect(fades(screen.getByTestId("run-hero").firstElementChild)).toBe(true);
+    expect(fades(screen.getByRole("progressbar", { name: "0 of 2 steps finished" }))).toBe(true);
+    expect(fades(screen.getByTestId("run-counts").firstElementChild)).toBe(true);
+    expect(fades(within(screen.getByRole("region", { name: "Steps" })).getByRole("list"))).toBe(true);
+    // The static text the skeleton already showed does not blink, the type's title, the meta line and the closed Inputs row included.
+    expect(fades(screen.getByRole("link", { name: "All tasks" }))).toBe(false);
+    expect(fades(screen.getByRole("link", { name: "Backfill channels" }))).toBe(false);
+    expect(fades(header.querySelector(`[class="${RUN_TITLE_ROW}"]`))).toBe(false);
+    expect(fades(screen.getByTestId("run-meta"))).toBe(false);
+    expect(fades(screen.getByRole("heading", { level: 2 }))).toBe(false);
+    expect(fades(screen.getByRole("heading", { name: "Steps" }))).toBe(false);
+    expect(fades(screen.getByTestId("run-inputs"))).toBe(false);
+    const view = container.firstElementChild!;
+    expect(view.className).not.toContain(BUSY);
+    rerender(
+      <MemoryRouter initialEntries={["/tasks/runs/4f2a9c1e7b3d4e5f8a6b0c2d1e3f5a7b"]}>
+        <RunView run={run} type={BACKFILL} refreshing />
+      </MemoryRouter>,
+    );
+    expect(view).toHaveAttribute("aria-busy", "true");
+    expect(view.className).toContain(BUSY);
+  });
+});
+
+describe("StepList", () => {
+  it("one line per step with its note, a thin bar only on a running step, nothing clickable but the filter", () => {
+    const run = makeRun({
+      steps: [
+        { key: "c1", title: "#general", state: "running", done: 1234, total: 5000 },
+        { key: "c2", title: "#news", state: "success", done: 40, total: 40, note: "40 messages" },
+        { key: "c3", title: "#old", state: "failed", note: "Missing access" },
+      ],
+    });
+    render(<StepList run={run} />);
+    const rows = screen.getAllByRole("listitem");
+    expect(rows).toHaveLength(3);
+    for (const li of rows) expect(li.className).toBe(STEP_ROW);
+    expect(screen.getByText("1,234 / 5,000")).toBeInTheDocument();
+    expect(screen.getByText("40 messages")).toBeInTheDocument();
+    expect(screen.getByText("Missing access")).toHaveClass("text-danger");
+    // Each row ends on its note; the glyph alone says the state, no word at the edge.
+    expect(rows.map((li) => [li.querySelector("[role=img]")!.getAttribute("aria-label"), text(li.lastElementChild)])).toEqual([
+      ["Running", "1,234 / 5,000"],
+      ["Failed", "Missing access"],
+      ["Success", "40 messages"],
+    ]);
+    for (const li of rows) expect(li).not.toHaveTextContent(/Running|Failed|Done|Success/);
+    expect(screen.getAllByRole("progressbar").map((b) => b.getAttribute("aria-label"))).toEqual(["#general progress"]);
+    expect(screen.getByRole("progressbar", { name: "#general progress" })).toHaveAttribute("aria-valuenow", "1234");
+    // The row bar sits on the step's own line, not under it.
+    expect(screen.getByRole("progressbar", { name: "#general progress" }).parentElement).toBe(rows[0]);
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Status: All▾"]);
+  });
+
+  it("puts running and failed steps first, then queued in queue order, then the finished ones in run order", () => {
+    const steps: TaskStep[] = [
+      { key: "a", title: "#a", state: "success" },
+      { key: "b", title: "#b", state: "queued", queue_position: 3 },
+      { key: "c", title: "#c", state: "failed" },
+      { key: "d", title: "#d", state: "queued", queue_position: 2 },
+      { key: "e", title: "#e", state: "running", done: 1, total: 2 },
+      { key: "f", title: "#f", state: "skipped" },
+      { key: "g", title: "#g", state: "running" },
+    ];
+    expect(orderSteps(steps).map((s) => s.key)).toEqual(["e", "g", "c", "d", "b", "a", "f"]);
+    render(<StepList run={makeRun({ steps })} />);
+    expect(screen.getAllByRole("listitem").map((li) => li.querySelector(".font-medium")?.textContent)).toEqual(["#e", "#g", "#c", "#d", "#b", "#a", "#f"]);
+  });
+
+  it("filters by state from the head, All by default, and says when a state has none", async () => {
+    const user = userEvent.setup();
+    const steps: TaskStep[] = [
+      { key: "a", title: "#a", state: "success" },
+      { key: "b", title: "#b", state: "failed", note: "delivery timed out" },
+      { key: "c", title: "#c", state: "success" },
+    ];
+    render(<StepList run={makeRun({ steps })} />);
+    const titles = () => screen.queryAllByRole("listitem").map((li) => li.querySelector(".font-medium")?.textContent);
+    expect(titles()).toEqual(["#b", "#a", "#c"]);
+    const pick = async (label: string) => {
+      await user.click(screen.getByRole("button", { name: /^Status: / }));
+      await user.click(screen.getByRole("option", { name: label }));
+    };
+    await pick("Done");
+    expect(titles()).toEqual(["#a", "#c"]);
+    await pick("Failed");
+    expect(titles()).toEqual(["#b"]);
+    await pick("Running");
+    expect(titles()).toEqual([]);
+    expect(screen.getByText("No running steps")).toBeInTheDocument();
+    await pick("All");
+    expect(titles()).toEqual(["#b", "#a", "#c"]);
+  });
+});
+
+describe("RunSummary", () => {
+  const summaryOf = (run: TaskRun, schema?: Record<string, unknown>) => {
+    const { container } = render(<RunSummary run={run} schema={schema} />);
+    return {
+      counts: text(container.querySelector("[data-testid=run-counts]")),
+      inputs: pairs(container.querySelector("dl[aria-label=Inputs]")),
+    };
+  };
+
+  it("holds the counts line empty until the run has steps or counts", () => {
+    expect(summaryOf(makeRun({ status: "running", summary: null, steps: [] })).counts).toBe("");
+    expect(screen.getByTestId("run-counts")).toBeInTheDocument();
+    expect(screen.getByText("Inputs")).toBeInTheDocument();
+  });
+
+  it("counts from the summary, else the report's, when the run holds no steps", () => {
+    expect(summaryOf(makeRun({ steps: [], summary: null, report: { summary: { delivered: 7, failed: 1, note: "x" } } })).counts).toBe("1 failed");
+    expect(screen.getByTestId("run-hero")).toHaveTextContent("7messages delivered");
+  });
+
+  it("keeps the Inputs closed behind their row until it is opened, every row inside", async () => {
+    const user = userEvent.setup();
+    render(<RunSummary run={makeRun()} />);
+    const details = screen.getByTestId("run-inputs") as HTMLDetailsElement;
+    expect(details.tagName).toBe("DETAILS");
+    expect(details.open).toBe(false);
+    expect(text(details.querySelector("summary"))).toBe("›Inputs");
+    await user.click(screen.getByText("Inputs"));
+    expect(details.open).toBe(true);
+    expect(pairs(details.querySelector("dl[aria-label=Inputs]")).map(([label]) => label)).toEqual([
+      "Mapping",
+      "Channels",
+      "Categories",
+      "Range",
+      "Ignore cloned",
+      "Mode",
+    ]);
+  });
+
+  it("makes messages delivered the hero over the segmented bar, the step counts in one muted line under it, zeros left out", () => {
+    const run = makeRun({
+      summary: { success: 2, failed: 0, skipped: 0, cancelled: 4, delivered: 92 },
+      steps: [
+        ...Array.from({ length: 2 }, (_, i): TaskStep => ({ key: `d${i}`, title: `#d${i}`, state: "success" })),
+        ...Array.from({ length: 4 }, (_, i): TaskStep => ({ key: `c${i}`, title: `#c${i}`, state: "cancelled" })),
+      ],
+    });
+    const { container } = render(<RunSummary run={run} />);
+    const overview = container.querySelector(`[class="${OVERVIEW}"]`)!;
+    // The Summary card opens on the overview, then the closed Inputs; no head and no tiles.
+    const card = container.querySelector("section")!;
+    expect(card.children[0]).toBe(overview);
+    expect(card.children[1]).toBe(screen.getByTestId("run-inputs"));
+    expect(card.children).toHaveLength(2);
+    expect(card.querySelector("h3")).toBeNull();
+    expect(card.querySelector("dl[aria-label=Counts]")).toBeNull();
+    const hero = screen.getByTestId("run-hero");
+    expect(text(hero)).toBe("92messages delivered");
+    expect(hero.firstElementChild).toHaveClass("text-accent", "text-[32px]");
+    // A cancelled run is never a full bar: 6 of 6 finished, green for the 2 done, amber for the 4 cancelled.
+    const bar = within(overview as HTMLElement).getByRole("progressbar", { name: "6 of 6 steps finished" });
+    expect(Array.from(bar.children).map((s) => [s.getAttribute("data-segment"), (s as HTMLElement).style.width])).toEqual([
+      ["success", `${(2 / 6) * 100}%`],
+      ["cancelled", `${(4 / 6) * 100}%`],
+    ]);
+    // Under the bar, in that order: one muted line, the zero counts left out, no "steps finished".
+    const counts = screen.getByTestId("run-counts");
+    expect(counts.previousElementSibling).toBe(bar);
+    expect(text(counts)).toBe("2 done · 4 cancelled");
+    expect(counts).toHaveClass("text-muted");
+    expect(screen.queryByText(/steps finished/)).toBeNull();
+  });
+
+  it("counts the steps by outcome from a run's summary when it holds no steps", () => {
+    const counts = stepCounts({ summary: { success: 2, failed: 0, skipped: 0, cancelled: 4, delivered: 92 }, step_count: 6 });
+    expect(counts).toEqual({ total: 6, success: 2, failed: 0, skipped: 0, cancelled: 4 });
+    // A running run: steps still to go leave the track bare.
+    const live = stepCounts({ summary: { success: 1, failed: 0, skipped: 0, cancelled: 0, delivered: 9 }, step_count: 3 })!;
+    expect(live).toEqual({ total: 3, success: 1, failed: 0, skipped: 0, cancelled: 0 });
+    // No steps and no counts: nothing to count.
+    expect(stepCounts({ summary: null })).toBeNull();
+  });
+});
+
+describe("Run skeleton", () => {
+  it("draws the Summary card as the loaded one: bars for the hero, the bar and the counts line, the Inputs row closed as itself", () => {
+    const shape = (root: Element) => {
+      const summary = root.querySelector("section[aria-label=Summary]")!;
+      return {
+        parts: Array.from(summary.children).map((c) => `${c.tagName} ${c.getAttribute("class")}`),
+        overview: Array.from(summary.querySelector(`[class="${OVERVIEW}"]`)!.children).map((c) => c.getAttribute("class")?.split(" ").filter((k) => /^(h-|mt-|w-full$)/.test(k)).join(" ")),
+        inputs: text(summary.querySelector("details summary")),
+      };
+    };
+    const real = shape(renderView(makeRun()).container);
+    const skel = render(
+      <MemoryRouter>
+        <RunDetailSkeleton />
+      </MemoryRouter>,
+    );
+    expect(shape(skel.container)).toEqual(real);
+    expect(real.inputs).toBe("›Inputs");
+    // Bars for the hero count and its words, the segmented bar and the counts line; none in the Inputs row.
+    expect(skel.container.querySelectorAll(`section[aria-label=Summary] [class="${OVERVIEW}"] [data-skeleton]`)).toHaveLength(4);
+    expect(skel.container.querySelectorAll("section[aria-label=Summary] details [data-skeleton]")).toHaveLength(0);
+    expect(skel.container.querySelector(`section[aria-label=Summary] [class^="${INPUTS_LIST}"]`)).toBeNull();
+  });
+});
+
+describe("ReportPanel", () => {
+  it("is collapsed by default and copies and downloads the pretty JSON", async () => {
+    const user = userEvent.setup();
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    const report = { channels: [{ id: "c1", delivered: 10 }] };
+    render(
+      <ToastProvider>
+        <ReportPanel run={makeRun({ report })} />
+      </ToastProvider>,
+    );
+    const details = screen.getByRole("region", { name: "Report" }).querySelector("details")!;
+    expect(details.open).toBe(false);
+    await user.click(screen.getByText("Report (JSON)"));
+    expect(details.open).toBe(true);
+    const json = JSON.stringify(report, null, 2);
+    expect(screen.getByLabelText("Report JSON").textContent).toBe(json);
+    expect(screen.getByRole("link", { name: "Download" })).toHaveAttribute("href", "/api/tasks/runs/4f2a9c1e7b3d4e5f8a6b0c2d1e3f5a7b/report.json");
+    expect(screen.getByRole("link", { name: "Download" })).toHaveAttribute("download");
+    await user.click(screen.getByRole("button", { name: "Copy" }));
+    expect(writeText).toHaveBeenCalledWith(json);
+    expect(await screen.findByText("Report copied")).toBeInTheDocument();
+  });
+});
+
+class FakeWs {
+  static all: FakeWs[] = [];
+  readyState = 0;
+  onopen: (() => void) | null = null;
+  onmessage: ((ev: { data: string }) => void) | null = null;
+  onclose: (() => void) | null = null;
+  constructor(public url: string) {
+    FakeWs.all.push(this);
+  }
+  open() {
+    this.readyState = 1;
+    this.onopen?.();
+  }
+  emit(data: unknown) {
+    this.onmessage?.({ data: JSON.stringify(data) });
+  }
+  close() {
+    this.readyState = 3;
+  }
+  send() {}
+}
+
+describe("RunDetail live", () => {
+  beforeEach(() => {
+    FakeWs.all = [];
+    vi.stubGlobal("WebSocket", FakeWs);
+  });
+
+  it("shows the run skeleton first, then follows task.run.updated frames without going back to it", async () => {
+    const first = makeRun({ status: "running", finished_at: null, summary: null, seq: 1 });
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ run: first })));
+    render(
+      <MemoryRouter initialEntries={["/tasks/runs/4f2a9c1e7b3d4e5f8a6b0c2d1e3f5a7b"]}>
+        <RunDetail id="4f2a9c1e7b3d4e5f8a6b0c2d1e3f5a7b" typeOf={(k) => (k === BACKFILL.key ? BACKFILL : undefined)} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole("status", { name: "Loading run" })).toBeInTheDocument();
+    await screen.findByText("1,234 / 5,000");
+    expect(screen.queryByRole("status", { name: "Loading run" })).not.toBeInTheDocument();
+    expect(screen.getByTestId("run-counts")).toHaveTextContent("1 running · 1 queued");
+
+    const ws = FakeWs.all[0]!;
+    act(() => ws.open());
+    const { inputs: _inputs, steps: _steps, ...bare } = first;
+    act(() =>
+      ws.emit({ kind: "task.run.updated", role: "admin", payload: { run: { ...bare, seq: 2 }, steps: [{ key: "c1", title: "#general", state: "running", done: 4000, total: 5000 }] } }),
+    );
+    expect(screen.getByText("4,000 / 5,000")).toBeInTheDocument();
+    expect(screen.getByRole("progressbar", { name: "#general progress" })).toHaveAttribute("aria-valuenow", "4000");
+
+    act(() =>
+      ws.emit({
+        kind: "task.run.updated",
+        role: "admin",
+        payload: {
+          run: { ...bare, seq: 3, status: "success", finished_at: "2026-10-14T18:00:49Z", summary: { success: 1, failed: 0, delivered: 36 } },
+          steps: [
+            { key: "c1", title: "#general", state: "success", done: 36, total: 5000, note: "36 messages" },
+            { key: "c2", title: "#news", state: "skipped", note: "Already running in #11" },
+          ],
+        },
+      }),
+    );
+    expect(screen.getByTestId("run-status")).toHaveAccessibleName("Success");
+    // The server's "36 messages" reads in the running label's words once the channel ends.
+    expect(screen.getByText("36 delivered")).toBeInTheDocument();
+    expect(screen.queryByText("36 messages")).not.toBeInTheDocument();
+    expect(screen.queryByRole("progressbar", { name: "#general progress" })).not.toBeInTheDocument();
+    expect(screen.getByRole("progressbar", { name: "2 of 2 steps finished" })).toHaveAttribute("aria-valuenow", "2");
+    expect(screen.getByTestId("run-hero")).toHaveTextContent("36messages delivered");
+    expect(screen.getByTestId("run-counts")).toHaveTextContent("1 done · 1 skipped");
+    // The inputs are not in frames; the held ones stay.
+    expect(screen.getByText("Last 500 messages")).toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "Loading run" })).not.toBeInTheDocument();
+  });
+
+  it("calls onStatusChange when the open run finishes, not on its first load or a progress frame", async () => {
+    const first = makeRun({ status: "running", finished_at: null, summary: null, seq: 1 });
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ run: first })));
+    const onStatusChange = vi.fn();
+    render(
+      <MemoryRouter initialEntries={["/tasks/runs/4f2a9c1e7b3d4e5f8a6b0c2d1e3f5a7b"]}>
+        <RunDetail
+          id="4f2a9c1e7b3d4e5f8a6b0c2d1e3f5a7b"
+          typeOf={(k) => (k === BACKFILL.key ? BACKFILL : undefined)}
+          onStatusChange={onStatusChange}
+        />
+      </MemoryRouter>,
+    );
+    await screen.findByText("1,234 / 5,000");
+    expect(onStatusChange).not.toHaveBeenCalled();
+    const ws = FakeWs.all[0]!;
+    act(() => ws.open());
+    const { inputs: _inputs, steps: _steps, ...bare } = first;
+    act(() =>
+      ws.emit({ kind: "task.run.updated", role: "admin", payload: { run: { ...bare, seq: 2 }, steps: [{ key: "c1", title: "#general", state: "running", done: 4000, total: 5000 }] } }),
+    );
+    expect(onStatusChange).not.toHaveBeenCalled();
+    act(() =>
+      ws.emit({
+        kind: "task.run.updated",
+        role: "admin",
+        payload: {
+          run: { ...bare, seq: 3, status: "success", finished_at: "2026-10-14T18:00:49Z", summary: { success: 1, failed: 0, delivered: 36 } },
+          steps: [{ key: "c1", title: "#general", state: "success", done: 36, total: 5000 }],
+        },
+      }),
+    );
+    expect(onStatusChange).toHaveBeenCalledTimes(1);
+  });
+
+  it("a queued run says Queued and what it waits for, linked, then turns into the running view live in the same card", async () => {
+    const blocker = { id: "b11", number: 11, type: "backfill_channels", title: "Backfill #news" };
+    const queued = makeRun({ status: "queued", started_at: null, finished_at: null, summary: null, steps: [], seq: 1, waiting_for: blocker, queue_position: 2 });
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ run: queued })));
+    render(
+      <MemoryRouter initialEntries={["/tasks/runs/4f2a9c1e7b3d4e5f8a6b0c2d1e3f5a7b"]}>
+        <RunDetail id="4f2a9c1e7b3d4e5f8a6b0c2d1e3f5a7b" typeOf={(k) => (k === BACKFILL.key ? BACKFILL : undefined)} />
+      </MemoryRouter>,
+    );
+    const line = await screen.findByTestId("run-waiting");
+    expect(text(line)).toBe("Waiting for Backfill channels #11 to finish · 2nd in line");
+    expect(within(line).getByRole("link", { name: "Backfill channels #11" }).getAttribute("href")).toBe("/tasks/runs/b11");
+    expect(text(screen.getByTestId("run-duration"))).toBe("Queued");
+    expect(screen.getByTestId("run-status").getAttribute("aria-label")).toBe("Queued");
+    expect(screen.getByRole("button", { name: "Cancel run" })).toBeTruthy();
+    expect(document.querySelector("[aria-busy]")).toBeNull();
+    const counts = screen.getByTestId("run-counts");
+    const ws = FakeWs.all[0]!;
+    act(() => ws.open());
+    const { inputs: _inputs, steps: _steps, ...bare } = queued;
+    act(() =>
+      ws.emit({
+        kind: "task.run.updated",
+        role: "admin",
+        payload: {
+          run: { ...bare, seq: 2, status: "running", started_at: "2026-10-14T18:00:01Z", waiting_for: null, queue_position: null },
+          steps: [{ key: "c1", title: "#general", state: "running", done: 1, total: 5000 }],
+        },
+      }),
+    );
+    expect(screen.queryByTestId("run-waiting")).toBeNull();
+    expect(screen.getByTestId("run-status").getAttribute("aria-label")).toBe("Running");
+    expect(text(screen.getByTestId("run-duration"))).not.toBe("Queued");
+    // The same counts line, now the step counts: the card keeps its height.
+    expect(screen.getByTestId("run-counts")).toBe(counts);
+    expect(text(counts)).toBe("1 running");
+  });
+});

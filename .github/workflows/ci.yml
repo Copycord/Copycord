@@ -2,7 +2,7 @@ name: Tests
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, v4-dev]
   push:
     branches: [main]
 
@@ -13,16 +13,14 @@ concurrency:
 permissions:
   contents: read
 
-# Explicit bash so run steps get pipefail — otherwise `cmd | tee` swallows
-# cmd's exit code and failing tests/lint leave the job green.
+# Explicit bash so run steps get pipefail; otherwise `cmd | tee` swallows
+# cmd's exit code and failing tests or lint leave the job green.
 defaults:
   run:
     shell: bash
 
 jobs:
-  # -----------------------------------------------------------------------
-  # 1. Lint — ruff on Python, syntax check via py_compile
-  # -----------------------------------------------------------------------
+  # Lint: ruff on Python, syntax check via py_compile.
   lint:
     name: Lint & syntax check
     runs-on: ubuntu-latest
@@ -31,17 +29,17 @@ jobs:
 
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.11"
+          python-version-file: .python-version
 
       - name: Install ruff
         run: pip install ruff
 
       - name: Ruff lint
-        run: ruff check code/ 2>&1 | tee /tmp/ruff.txt
+        run: ruff check src/ 2>&1 | tee /tmp/ruff.txt
 
       - name: Python syntax check (py_compile)
         run: |
-          find code/ -name '*.py' -print0 \
+          find src/ -name '*.py' -print0 \
             | xargs -0 python -m py_compile 2>&1 | tee /tmp/pycompile.txt
 
       - name: Job summary
@@ -72,25 +70,28 @@ jobs:
             echo '```' >> "$GITHUB_STEP_SUMMARY"
           fi
 
-  # -----------------------------------------------------------------------
-  # 2. DB unit tests
-  # -----------------------------------------------------------------------
+  # DB unit tests.
   test-db:
     name: DB unit tests
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@v6
 
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.11"
+          python-version: ${{ matrix.python-version }}
 
       - name: Install test dependencies
-        run: pip install pytest
+        run: |
+          pip install -r tests/requirements-test.txt
+          COPYCORD_SKIP_FRONTEND=1 pip install -e .
 
       - name: Run DB tests
         env:
-          PYTHONPATH: code
+          PYTHONPATH: src
         run: python -m pytest tests/test_db.py -v 2>&1 | tee /tmp/db-tests.txt
 
       - name: Job summary
@@ -102,30 +103,26 @@ jobs:
           tail -20 /tmp/db-tests.txt >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
 
-  # -----------------------------------------------------------------------
-  # 3. Unit tests — API, user-token sending/identity, fingerprint, routing.
-  #    Runs the whole tests/ tree except the dependency-light DB tests (which
-  #    the test-db job covers). Using the directory (not a file list) means new
-  #    test files are picked up automatically.
-  # -----------------------------------------------------------------------
+  # Unit tests: the whole tests/ tree except the DB tests, which test-db covers.
   test-suite:
     name: Unit tests
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@v6
 
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.11"
+          python-version: ${{ matrix.python-version }}
 
       - name: Install dependencies
         run: |
           pip install -r tests/requirements-test.txt
-          pip install pytest-asyncio
+          COPYCORD_SKIP_FRONTEND=1 pip install -e .
 
       - name: Run unit tests
-        env:
-          PYTHONPATH: code
         run: python -m pytest tests/ --ignore=tests/test_db.py -v 2>&1 | tee /tmp/tests.txt
 
       - name: Job summary
@@ -137,9 +134,7 @@ jobs:
           tail -25 /tmp/tests.txt >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
 
-  # -----------------------------------------------------------------------
-  # 4. Frontend build check
-  # -----------------------------------------------------------------------
+  # Frontend build check.
   frontend-build:
     name: Frontend build
     runs-on: ubuntu-latest
@@ -148,12 +143,12 @@ jobs:
 
       - uses: actions/setup-node@v6
         with:
-          node-version: "20"
+          node-version-file: .nvmrc
           cache: npm
-          cache-dependency-path: code/admin/frontend/package-lock.json
+          cache-dependency-path: src/copycord/admin/web/package-lock.json
 
       - name: Install & build frontend
-        working-directory: code/admin/frontend
+        working-directory: src/copycord/admin/web
         run: |
           npm ci
           npm run build 2>&1 | tee /tmp/frontend-build.txt
@@ -166,3 +161,66 @@ jobs:
           echo '```' >> "$GITHUB_STEP_SUMMARY"
           tail -15 /tmp/frontend-build.txt >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+  # Package: wheel with the built frontend, installed into a fresh venv and
+  # smoke-tested with `copycord --version` and `copycord doctor`.
+  package:
+    name: Wheel build & smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: src/copycord/admin/web/package-lock.json
+
+      - name: Build frontend
+        working-directory: src/copycord/admin/web
+        run: |
+          npm ci
+          npm run build
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version-file: .python-version
+
+      - name: Build wheel
+        run: pipx run --python python3.14 build --wheel --outdir dist/
+
+      - name: Install wheel into a fresh venv
+        run: |
+          python -m venv /tmp/cc-venv
+          /tmp/cc-venv/bin/python -m pip install --upgrade pip
+          /tmp/cc-venv/bin/python -m pip install dist/*.whl
+
+      - name: copycord --version
+        working-directory: /tmp
+        run: /tmp/cc-venv/bin/copycord --version
+
+      - name: copycord doctor
+        working-directory: /tmp
+        env:
+          DATA_DIR: /tmp/copycord-data
+        run: |
+          set +e
+          /tmp/cc-venv/bin/copycord doctor | tee /tmp/doctor.txt
+          rc=${PIPESTATUS[0]}
+          set -e
+          if grep -q '^FAIL' /tmp/doctor.txt; then
+            echo "::error::copycord doctor reported FAIL"
+            exit 1
+          fi
+          # Only the admin port may warn (the runner could have 8080 taken).
+          if grep '^WARN' /tmp/doctor.txt | grep -v '^WARN  admin port:'; then
+            echo "::error::copycord doctor warned about something other than the admin port"
+            exit 1
+          fi
+          exit "$rc"
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: copycord-wheel
+          path: dist/*.whl
+          if-no-files-found: error

@@ -1,13 +1,12 @@
 /data/
 /backup/
-code/admin/frontend/node_modules/
-/code/admin/static/assets/
-code/admin/frontend/dist/
+src/copycord/admin/web/node_modules/
+src/copycord/admin/web/dist/
 __pycache__/
 *.pyc
 .env
 compose.yml
-code/admin/data/
+src/copycord/admin/data/
 
 # Docusaurus
 website/node_modules/

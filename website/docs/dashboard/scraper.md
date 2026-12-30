@@ -1,63 +1,44 @@
 ---
-sidebar_position: 8
-title: Member Scraper
+title: Scrape members
 ---
 
-# Member Scraper
+# Scrape members
 
-The member scraper exports user data from any Discord server your account has access to.
+The **Scrape members** task lists a server's members and saves them to a JSON file. It uses its own Discord user tokens, the scraper tokens, so the server bot and the client do not need to be running.
 
-## What it exports
+## Add scraper tokens
 
-For each member, the scraper collects:
+1. Open the **Tasks** page and pick **Scrape members** in **Task types**.
+2. In the **Scraper tokens and proxies** card, under **Tokens**, enter one Discord user token per line. Each token's account must be a member of the server you want to scrape.
+3. Optional: under **Proxies**, enter one proxy per line, as `host:port` or `scheme://user:pass@host:port`.
 
-- **User ID**
-- **Username** and display name
-- **Avatar URL**
-- **Bio/About Me** text
-- **Join date** (when they joined the server)
+Each list saves itself shortly after your last edit. Tokens are not checked when saved; a token that does not work or is not in the server is skipped when a scrape starts.
 
-## Setting up the scraper
+The proxy list is the same one as the **Proxy Settings** card on the **Configuration** page; see [Proxy support](/docs/configuration/advanced#proxy-support).
 
-### Add scraper tokens
+## Scrape a server
 
-The scraper uses Discord user tokens to fetch member data. You can add multiple tokens for parallel scraping:
+1. On the **Scrape members** page, click **Run task**. If no scraper tokens are saved, the form says **No scraper tokens saved** and links to the card.
+2. In **Server**, pick the server. Each server shows how many tokens can see it. For a server that is not listed, enter its ID in **Or a server ID**.
+3. Under **Include for each member**, tick what to collect. See [What a scrape collects](#what-it-collects).
+4. Optional: turn off **Use proxies**. When on, the requests are spread over the saved proxies; with no proxies saved, none are used.
+5. Click **Scrape members**.
 
-1. Go to the **Scraper** page in the dashboard
-2. Click **Add Token**
-3. Paste a Discord user token
-4. Click **Validate** to verify it works
-5. Repeat for additional tokens (optional — more tokens = faster scraping)
+The run page shows the steps **Check tokens**, **Scrape members**, **Fetch bios** (when **Bio** is ticked) and **Save file**. The summary counts the members found and the tokens used and skipped.
 
-:::tip
-Each token must belong to an account that is a member of the server you want to scrape.
-:::
+When the run ends, download the file from the **Download** link on the run page. It is saved as `scrapes/<guild_id>/scrape_<guild_id>_<timestamp>.json` in the data directory (`/data` in Docker).
 
-### Configure proxies (optional)
+Scrapes run one at a time. Each further run waits as **Queued** until the one before it ends. **Cancel run** stops a scrape and still saves the members found so far.
 
-For large servers, add proxies to distribute requests. The scraper uses the shared proxy list from the **Proxy** card on the [Configuration](/docs/configuration/advanced#proxy-support) page.
+## What it collects
 
-## Running a scrape
+Every scrape includes each member's user ID, plus:
 
-1. Select the **server** to scrape
-2. Click **Start Scraper**
-3. Monitor progress in real time
-4. When complete, download the results
+| Option | Default | Data |
+|--------|---------|------|
+| **Username** | On | The member's username |
+| **Avatar URL** | On | The address of the member's avatar image |
+| **Bio** | Off | The member's "About Me" text |
+| **Roles** | Off | The member's roles |
 
-## Managing scrape results
-
-- **View** — Browse results directly in the dashboard
-- **Download** — Export results as JSON
-- **Delete** — Remove old scrape files
-
-## Scraper queue
-
-You can queue multiple scrape jobs. The queue processes them one at a time to avoid rate limits.
-
-- **Queue** — View pending scrape jobs
-- **Cancel** — Cancel a specific job or all jobs
-- **Clear** — Remove all queued jobs
-
-## Rate limits
-
-The scraper respects Discord's rate limits automatically. Large servers (10,000+ members) may take some time to complete. Using multiple tokens speeds up the process.
+Large servers, with 10,000 members or more, can take a while. **Bio** adds one request per member, which makes the scrape slower. Copycord waits whenever Discord asks it to slow down, and proxies spread the requests over more addresses.

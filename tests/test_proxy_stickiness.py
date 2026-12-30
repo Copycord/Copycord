@@ -1,20 +1,14 @@
 """
 A token keeps the same proxy across sessions.
 
-The lease was already sticky for the life of a TLS session, but release()
-dropped it, so a token reconnecting after its session was reaped got a fresh
-random proxy — the same account appearing from a different country every hour.
-The proxy it last used is now remembered and preferred.
-
-It is a preference, not a reservation: a remembered proxy that someone else
-holds is not waited for, which is what lets a small pool serve far more tokens
-than it has entries.
+The last proxy used is remembered and preferred on reconnect. It is a
+preference, not a reservation: a proxy someone else holds is not waited for.
 """
 import time
 
 import pytest
 
-from common.proxy_pool import ProxyPool
+from copycord.common.proxy_pool import ProxyPool
 
 PROXIES = [f"http://u{i}:p{i}@host:8080" for i in range(4)]
 
@@ -119,7 +113,7 @@ class TestFailureRotation:
     @pytest.mark.asyncio
     async def test_repeated_failures_on_one_proxy_suspend_it(self):
         # Failures are counted per PROXY. Because report_failure rotates away,
-        # they only accumulate on one proxy if it keeps being handed back --
+        # they only accumulate on one proxy if it keeps being handed back,
         # which is what a single-entry pool forces.
         p = _pool([PROXIES[0]])
         for _ in range(p.MAX_FAILURES):

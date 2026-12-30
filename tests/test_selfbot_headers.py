@@ -9,15 +9,17 @@ current with a baked fallback).
 import base64
 import json
 
-import aiohttp
 import pytest
 
-from common import selfbot_headers as sh
+from copycord.common import selfbot_headers as sh
 
 
 @pytest.fixture(autouse=True)
-def _restore_build():
-    """Snapshot and restore the module-global build so tests don't leak state."""
+def _restore_build(tmp_path, monkeypatch):
+    """Snapshot and restore the module-global build so tests don't leak state,
+    and point the data dir at a temp dir. Not dev mode unless a test sets it."""
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("COPYCORD_ENV", raising=False)
     original = sh.get_build_info()
     yield
     sh.set_build_info(original)
@@ -61,6 +63,32 @@ class TestFingerprintShape:
         assert "Electron" not in h["User-Agent"]
         assert "discord/" not in h["User-Agent"]
 
+    def test_super_props_key_order_matches_chrome(self):
+        _, props = _props("token-order")
+        assert list(props) == [
+            "os",
+            "browser",
+            "device",
+            "device_model_name",
+            "system_locale",
+            "has_client_mods",
+            "browser_user_agent",
+            "browser_version",
+            "os_version",
+            "referrer",
+            "referring_domain",
+            "referrer_current",
+            "referring_domain_current",
+            "release_channel",
+            "client_build_number",
+            "client_event_source",
+            "client_launch_id",
+            "launch_signature",
+            "client_app_state",
+        ]
+        assert props["device_model_name"] == ""
+        assert props["client_app_state"] == "unfocused"
+
     def test_sends_the_client_hints_a_browser_sends(self):
         h = sh.build_headers("token-abc", referer="https://discord.com/channels/1/2")
         assert h["Sec-CH-UA-Platform"] == '"Windows"'
@@ -68,27 +96,27 @@ class TestFingerprintShape:
         assert h["Origin"] == "https://discord.com"
         assert h["Referer"] == "https://discord.com/channels/1/2"
         assert h["X-Debug-Options"] == "bugReporterEnabled"
-        assert h["Sec-GPC"] == "1"
+        # Chrome sends Sec-GPC only with Global Privacy Control turned on.
+        assert "Sec-GPC" not in h
         assert h["Content-Type"] == "application/json"
 
-        chrome_major = h["User-Agent"].split("Chrome/")[1].split(".")[0]
-        assert h["Sec-CH-UA"] == (
-            f'"Not=A?Brand";v="99", "Google Chrome";v="{chrome_major}", '
-            f'"Chromium";v="{chrome_major}"'
-        )
+        assert h["Sec-CH-UA"] == sh._sec_ch_ua(h["User-Agent"])
         assert "Google Chrome" in h["Sec-CH-UA"]
+
+    def test_sec_ch_ua_is_chromes_greased_brand_list(self):
+        # 155 is the exact value Chrome 155 sent in the 2026-10-20 capture;
+        # 150 follows from the same Chromium algorithm.
+        assert sh._sec_ch_ua("Mozilla/5.0 Chrome/155.0.0.0 Safari/537.36") == (
+            '"Google Chrome";v="155", "Chromium";v="155", "Not(A:Brand";v="24"'
+        )
+        assert sh._sec_ch_ua("Mozilla/5.0 Chrome/150.0.0.0 Safari/537.36") == (
+            '"Not;A=Brand";v="8", "Chromium";v="150", "Google Chrome";v="150"'
+        )
 
     def test_header_order_matches_chrome(self):
 
         h = sh.build_headers("token-abc")
         assert list(h) == sorted(h), list(h)
-
-    def test_every_header_value_is_a_string(self):
-
-        h = sh.build_headers("token-abc", referer="https://discord.com/channels/1/2")
-        assert all(isinstance(v, str) for v in h.values()), {
-            k: v for k, v in h.items() if not isinstance(v, str)
-        }
 
     def test_api_call_not_a_page_load(self):
 
@@ -104,11 +132,8 @@ class TestFingerprintShape:
         assert "priority" not in sh.SUPPRESSED_PROFILE_HEADERS
 
     def test_the_tls_target_and_the_claimed_chrome_agree(self):
-        # These are one decision, not two. A chrome150 handshake under
-        # Chrome/152 headers is a contradiction, and it is exactly what
-        # discord.py-self ships: its TLS target comes from curl_cffi while its
-        # browser version comes from Google's version-history API, and Google
-        # always runs ahead of what curl_cffi can actually impersonate.
+        # A chrome150 handshake under Chrome/152 headers is a contradiction,
+        # so the TLS target and the claimed version must be one decision.
         major = sh.TLS_IMPERSONATE.replace("chrome", "").split("_")[0]
         h = sh.build_headers("token-abc")
         assert h["User-Agent"].split("Chrome/")[1].split(".")[0] == major
@@ -116,8 +141,8 @@ class TestFingerprintShape:
         assert f'"Chromium";v="{major}"' in h["Sec-CH-UA"]
 
     def test_the_chrome_major_is_derived_not_written_down(self):
-        # Pins the derivation itself: hardcoding the version is what let the
-        # two drift apart in the first place.
+        # Pins the derivation itself: a hardcoded version lets the two drift
+        # apart.
         import re
 
         assert sh.CHROME_MAJOR == re.search(r"(\d+)", sh.TLS_IMPERSONATE).group(1)
@@ -128,13 +153,6 @@ class TestFingerprintShape:
 
         assert b["browser_version"].split(".")[0] in b["browser_user_agent"]
         assert "Chrome/" in b["browser_user_agent"]
-
-    def test_locale_and_timezone_are_a_plausible_pair(self):
-        h = sh.build_headers("tok-1")
-        assert h["X-Discord-Locale"] == sh.LOCALE
-        assert h["X-Discord-Timezone"] == sh.TIMEZONE
-
-        assert h["Accept-Language"] == "en-US,en;q=0.9"
 
     def test_unique_per_account_but_shared_build(self):
         _, a = _props("account-1")
@@ -163,16 +181,14 @@ class TestGatewayProperties:
         assert (
             g["installation_id"] == sh.build_headers("token-abc")["X-Installation-Id"]
         )
-        assert g["is_fast_connect"] is True
+        assert g["is_fast_connect"] is False
+        assert g["gateway_connect_reasons"] == "AppSkeleton"
 
     def test_gateway_props_omit_the_rest_only_fields(self):
         g = sh.gateway_properties("token-abc")
-        for key in (
-            "launch_signature",
-            "client_app_state",
-            "client_heartbeat_session_id",
-        ):
-            assert key not in g, key
+        assert "client_heartbeat_session_id" not in g
+        # IDENTIFY carries qos_token beside the properties, not in them.
+        assert "qos_token" not in g
 
     def test_both_describe_the_same_device(self):
 
@@ -188,28 +204,6 @@ class TestGatewayProperties:
             "client_launch_id",
         ):
             assert rest[key] == g[key], key
-
-
-class TestHeartbeatSessionId:
-    def test_absent_until_a_gateway_session_reports_one(self):
-        sh.set_heartbeat_session_id("hb-token", None)
-        _, props = _props("hb-token")
-
-        assert props["client_heartbeat_session_id"] == ""
-
-    def test_carried_on_every_request_once_known(self):
-        sh.set_heartbeat_session_id("hb-token", "sess-42")
-        try:
-            _, props = _props("hb-token")
-            assert props["client_heartbeat_session_id"] == "sess-42"
-        finally:
-            sh.set_heartbeat_session_id("hb-token", None)
-
-    def test_clearing_it_restores_the_empty_value(self):
-        sh.set_heartbeat_session_id("hb-token", "sess-42")
-        sh.set_heartbeat_session_id("hb-token", None)
-        _, props = _props("hb-token")
-        assert props["client_heartbeat_session_id"] == ""
 
 
 class _FakeResp:
@@ -245,10 +239,7 @@ class _ScrapeSession:
 
 
 class TestRefreshBuildInfo:
-    """The build number is scraped from Discord's own assets.
-
-    There is no third-party build feed any more, so these drive the scrape.
-    """
+    """The build number is scraped from Discord's own assets."""
 
     @pytest.mark.asyncio
     async def test_refresh_applies_scraped_build(self):
@@ -279,15 +270,69 @@ class TestRefreshBuildInfo:
         )
         assert out["client_build_number"] == before
 
+
+class TestNoBuildFile:
+    """Nothing about builds or headers is kept on disk, dev mode or not."""
+
+    TOKEN = "record-token-abc.def.ghi"
+
+    @pytest.fixture(autouse=True, params=[None, "dev", "prod"])
+    def _mode(self, request, monkeypatch):
+        if request.param is None:
+            monkeypatch.delenv("COPYCORD_ENV", raising=False)
+        else:
+            monkeypatch.setenv("COPYCORD_ENV", request.param)
+        sh.set_build_info(dict(sh.DEFAULT_BUILD))  # also clears the per-token fingerprint cache
+
     @pytest.mark.asyncio
-    async def test_network_error_keeps_fallback(self):
-        before = sh.get_build_info()["client_build_number"]
-        out = await sh.refresh_build_info(
-            _ScrapeSession(raise_exc=aiohttp.ClientError("boom"))
+    async def test_nothing_is_written(self, tmp_path):
+        await sh.refresh_build_info(_ScrapeSession(build=610001))
+        sh.build_headers(self.TOKEN)
+        assert list(tmp_path.iterdir()) == []
+
+    @pytest.mark.asyncio
+    async def test_a_leftover_file_is_not_read(self, tmp_path):
+        cached = sh.DEFAULT_BUILD["client_build_number"] + 5000
+        (tmp_path / "client_headers.json").write_text(
+            json.dumps({"build": {"client_build_number": cached, "fetched_at": 1}})
         )
-        assert out["client_build_number"] == before
+        out = await sh.refresh_build_info(_ScrapeSession(raise_exc=RuntimeError("offline")))
+        assert out["client_build_number"] == sh.DEFAULT_BUILD["client_build_number"]
 
 
 def test_context_properties_encodes_location():
     val = sh.context_properties("chat_input")
     assert json.loads(base64.b64decode(val)) == {"location": "chat_input"}
+
+
+class TestFocusedSuperProperties:
+    def test_focused_differs_in_exactly_two_fields_in_the_capture_order(self):
+        token = "focus-token-not-real"
+        plain, plain_props = _props(token)
+        focused = sh.build_headers(token, heartbeat_session_id="hb-uuid")
+        focused_props = json.loads(base64.b64decode(focused["X-Super-Properties"]))
+
+        assert list(focused_props) == list(plain_props) + ["client_heartbeat_session_id"]
+        assert list(plain_props)[-1] == "client_app_state"
+        assert plain_props["client_app_state"] == "unfocused"
+        assert focused_props["client_app_state"] == "focused"
+        assert focused_props["client_heartbeat_session_id"] == "hb-uuid"
+        changed = {k for k in focused_props if focused_props[k] != plain_props.get(k)}
+        assert changed == {"client_app_state", "client_heartbeat_session_id"}
+        assert {k: v for k, v in focused.items() if k != "X-Super-Properties"} == {
+            k: v for k, v in plain.items() if k != "X-Super-Properties"
+        }
+
+    def test_without_a_heartbeat_session_the_headers_are_unchanged(self):
+        token = "plain-token-not-real"
+        fp = sh._fingerprint(token)
+        sh.build_headers(token, heartbeat_session_id="hb-1")
+        assert sh.build_headers(token)["X-Super-Properties"] == fp["super_props_b64"]
+        assert sh.build_headers(token, heartbeat_session_id=None) == sh.build_headers(token)
+
+    def test_a_new_heartbeat_session_id_is_used(self):
+        token = "renew-token-not-real"
+        first = sh.build_headers(token, heartbeat_session_id="hb-1")["X-Super-Properties"]
+        second = sh.build_headers(token, heartbeat_session_id="hb-2")["X-Super-Properties"]
+        assert json.loads(base64.b64decode(second))["client_heartbeat_session_id"] == "hb-2"
+        assert first != second

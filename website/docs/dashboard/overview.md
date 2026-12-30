@@ -1,71 +1,90 @@
 ---
 sidebar_position: 1
-title: Dashboard Overview
+title: Dashboard overview
 ---
 
-# Web Dashboard Overview
+# Web dashboard overview
 
-Copycord's web dashboard is a modern, feature-rich interface for managing all aspects of your server cloning setup. Access it at **http://localhost:8080** (or your configured port).
+The web dashboard is where you set up and run Copycord: start the bots, map servers, run tasks and read the logs. Open it at `http://localhost:8080`, or at the port you configured.
 
-## Dashboard home
+## Pages
 
-The main dashboard page gives you an at-a-glance view of your entire setup:
+| Page | What you do there |
+|------|-------------------|
+| **Configuration** | Start and stop the bots, set tokens and core settings, manage [guild mappings](/docs/dashboard/guild-mappings), notifications, sync settings and proxies |
+| [**Channels**](/docs/dashboard/channels) | View cloned channels, rename them in the clone, delete orphans |
+| [**Messages**](/docs/dashboard/messages) | Search every cloned message |
+| [**Guilds**](/docs/dashboard/guilds) | Browse the servers your user account is in, start a message export |
+| [**Tasks**](/docs/dashboard/tasks) | Run and follow long jobs: backfills, exports, purges, asset syncs, avatar downloads and member scrapes |
+| [**Forwarding**](/docs/dashboard/forwarding) | Forward messages to Discord webhooks, Telegram and Pushover |
+| [**System**](/docs/dashboard/system) | Database backups |
+| [**Logs**](/docs/dashboard/logs) | Event logs of what Copycord changed in your clone servers |
 
-- **Bot status** — Connection status and uptime for both the server bot and client bot
-- **Guild mappings** — All your source → clone server pairs
-- **Quick actions** — Start/stop bots, create new mappings
-- **Activity feed** — Recent events and operations
+The dashboard updates live: bot status, logs and task progress change without a page refresh.
 
-## Navigation
+## Sign in and out
 
-The dashboard sidebar has these pages:
+The dashboard always asks for a password. You stay signed in until you click **Log out** in the sidebar.
 
-| Page | Purpose |
-|------|---------|
-| **Configuration** | Bot status, global config, guild mappings, start/stop |
-| **Channels** | View and customize cloned channel names, orphan detection, backfill |
-| **Guilds** | Browse all servers your self-bot is in, export messages |
-| **Forwarding** | Set up message forwarding to Telegram, Pushover, etc. |
-| **Scraper** | Member scraper tool for exporting user data |
-| **System** | Version info, database backups |
-| **Logs** | Event logs  |
+To change the password, do one of the following:
 
-## Authentication
+- Docker: edit the `PASSWORD` environment variable in `docker-compose.yml`, then run `docker compose up -d`.
+- Install script: run `copycord config set PASSWORD 'your-new-password'`, then run `copycord restart`.
 
-If you set a `PASSWORD` environment variable (or configured it in `.env`), you'll need to log in before accessing the dashboard. The session persists via a secure cookie.
+To control who can reach the dashboard, see [Security defaults](/docs/configuration/security).
 
-To change or remove the password:
-- **Docker**: Edit the `PASSWORD` environment variable in `docker-compose.yml`
-- **Manual**: Edit `PASSWORD` in `code/.env`
+## The Configuration page
 
-## Starting and stopping bots
+The **Configuration** page is the dashboard home. Its cards, top to bottom:
 
-The dashboard provides a **Start** button for both the server and client bots. Both must be running for cloning to work. Status chips show green "running" or red "stopped" with live uptime tracking.
+- **Bots**: the status and uptime of the server and client bots, the **Start** or **Stop** button and the log viewers.
+- **Global Configuration**: tokens and core settings.
+- **Cloning Configuration**: your [guild mappings](/docs/dashboard/guild-mappings).
+- **Notifications**, **Sync Settings** and **Proxy**: see [Advanced configuration](/docs/configuration/advanced).
 
-Valid tokens are required to start.
+When a newer release exists, **New Update Available** appears at the top of the page and links to the release page.
 
-### Add Bot to Server
+## Start and stop the bots
 
-Once your bot token is validated, an **Add Bot to Server** button appears next to the Start button. Click it to open Discord's bot authorization page with the correct permissions pre-configured — no need to manually build an invite URL.
+Cloning works only while both the server bot and the client are running. The bots need valid tokens to start, and you can add or edit guild mappings only while they are stopped.
+
+- To start the bots, click **Start** on the **Bots** card. While they run, the button reads **Stop**, and the card shows each bot's status and uptime. After you click **Stop**, the bots show an amber **stopping** status and the button reads **Stopping...** and cannot be clicked until both bots have really stopped. With many user tokens online, closing their sessions can take a little while.
+
+### Bot settings
+
+The gear button at the top right of the **Bots** card opens **Bot settings**, where you pick how the server bot and the client bot each appear on Discord: **Online**, **Idle**, **Busy** or **Invisible**. These are global settings, not per mapping. A bot that is running switches right away when you click **Save**; a stopped bot uses the new status at its next start. The values are stored in two keys, both `online` by default:
+
+| Key | Values |
+| --- | --- |
+| `SERVER_STATUS` | `online`, `idle`, `dnd` (Busy), `invisible` |
+| `CLIENT_STATUS` | `online`, `idle`, `dnd` (Busy), `invisible` |
+
+## Add the bot to your server
+
+After your bot token is validated, an **Add Bot to Server** link appears in **Global Configuration**.
+
+1. Click **Add Bot to Server**. Discord's authorization page opens with the permissions Copycord needs already selected.
+2. Pick your clone server and authorize the bot.
 
 ## Global configuration
 
-The Global Configuration card lets you set core settings:
+To change a core setting, edit it in the **Global Configuration** card, then click **Save**.
 
-- **SERVER_TOKEN** / **CLIENT_TOKEN** — Your Discord bot and account tokens
-- **COMMAND_USERS** — User IDs allowed to run slash commands
-- **LOG_LEVEL** — `INFO` or `DEBUG`
-- **AUTO_START** — Automatically start bots when Copycord launches (requires valid tokens)
-- **MAX_LOG_SIZE_MB** — Maximum log file size before old entries are pruned (default: 10 MB, set to 0 to disable)
+| Setting | What it does |
+|---------|--------------|
+| **SERVER_TOKEN** | Your Discord bot token |
+| **CLIENT_TOKEN** | Your Discord user account token. **Manage backup tokens** holds fallback client tokens |
+| **Command Users** (`COMMAND_USERS`) | User IDs allowed to run slash commands |
+| **Log Level** (`LOG_LEVEL`) | `INFO` or `DEBUG` |
+| **Auto Start** (`COPYCORD_AUTOSTART`) | Start the bots when Copycord launches. Needs valid tokens |
+| **Max Log Size** (`LOG_MAX_SIZE_MB`) | Largest size of a log file before old entries are pruned. Default: 10 MB. `0` turns pruning off |
 
 ## Log viewer
 
-Click **View server logs** or **View client logs** on the Bots card to open the log viewer. Features:
+To read the full bot logs, click **View server logs** or **View client logs** on the **Bots** card. The terminal shows only their warnings and errors; see [Where logs go](/docs/dashboard/system#where-logs-go).
 
-- Real-time log streaming
-- Search/filter logs
-- **Clear logs** button to wipe the selected log file (with confirmation)
+In the log viewer:
 
-## Real-time updates
-
-The dashboard uses WebSocket connections for real-time updates. You'll see live status changes, log streaming, and operation progress without needing to refresh the page.
+- New lines stream in as they are written.
+- **Search logs** filters the lines.
+- **Clear logs** empties the selected log file, after a confirmation.

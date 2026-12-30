@@ -1,68 +1,40 @@
 ---
 sidebar_position: 4
-title: Member Scraping
+title: Member scraping
 ---
 
-# Member Scraping
+# Member scraping
 
-Copycord includes a member scraper that exports user data from any Discord server your account has access to.
+The member scraper lists the members of a Discord server and saves them to a JSON file. This page explains what it collects and how it works. To run a scrape, see [Scrape members](/docs/dashboard/scraper).
 
 ## What it collects
 
-| Data | Description |
-|------|-------------|
-| **User ID** | Discord snowflake ID |
-| **Username** | Discord username |
-| **Display Name** | Server-specific nickname or global display name |
-| **Avatar** | Avatar URL |
-| **Bio** | "About Me" text |
-| **Join Date** | When the user joined the server |
+| Data | Included |
+|------|----------|
+| User ID | Always |
+| Username | On by default |
+| Avatar URL | On by default |
+| Bio, the "About Me" text | Off by default; makes the scrape slower |
+| Roles | Off by default |
 
-## How to use it
+## How it works
 
-### 1. Add scraper tokens
+The scraper uses its own Discord user tokens, the scraper tokens, instead of the server bot and the client. It talks to Discord directly, so the bots do not need to be running. Each token's account must be a member of the server you scrape.
 
-Navigate to the **Scraper** page in the dashboard and add one or more Discord user tokens. Each token must belong to an account that is a member of the target server.
+A scrape runs as a task on the **Tasks** page:
 
-Multiple tokens enable parallel scraping for faster results.
+1. It checks which saved tokens can see the server. A token that fails or is not in the server is skipped.
+2. It fetches the member list.
+3. It fetches each member's bio, when **Bio** is on.
+4. It saves the JSON file under `scrapes/<guild_id>/` in the data directory.
 
-### 2. Configure proxies (optional)
+Scrapes run one at a time. You can start several, for several servers, and each waits its turn.
 
-For large servers or to distribute load, configure proxies in the **Proxy** card on the [Configuration](/docs/configuration/advanced#proxy-support) page. The scraper shares the same proxy list as the client.
+## How long a scrape takes
 
-### 3. Start a scrape
+- Larger servers take longer.
+- **Bio** needs one extra request per member.
+- Discord limits how fast requests can be made. The scraper waits when Discord asks it to.
+- Proxies spread the requests over more addresses, which helps with those limits. The scraper uses the same proxy list as the rest of Copycord; see [Proxy support](/docs/configuration/advanced#proxy-support).
 
-Select the target server and click **Start**. The scraper will:
-
-1. Fetch the member list using the Discord API
-2. Collect profile data for each member
-3. Respect rate limits automatically
-4. Report progress in real time
-
-### 4. Download results
-
-When the scrape completes, download the results as JSON.
-
-## Scraper queue
-
-Queue multiple scrape jobs to process sequentially. This is useful for scraping multiple servers without monitoring each one.
-
-## Performance
-
-Scraping speed depends on:
-
-- **Server size** — Larger servers take longer
-- **Number of tokens** — More tokens = faster parallel fetching
-- **Proxies** — Distribute requests to avoid rate limits
-- **Discord rate limits** — Automatically handled with backoff
-
-A server with 10,000 members typically takes a few minutes with one token.
-
-## Managing results
-
-The dashboard provides tools to:
-
-- **Browse** scrape results directly
-- **Download** as JSON files
-- **Delete** old scrape files
-- **Clear** scraper logs
+Each scrape is kept as a run on the **Tasks** page until you delete it from its **Run actions** menu.

@@ -5,15 +5,15 @@ title: Cloning Options
 
 # Cloning Options
 
-These settings control what Copycord syncs between the source and clone servers. They can be configured per-mapping through the web dashboard.
+Choose what Copycord syncs from a source server to its clone. Each guild mapping has its own options. To change them, stop the bots, then open the mapping in the **Cloning Configuration** card on the **Configuration** page. To find an option, type in **Search settings…** at the top of the window.
 
 ## General
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| Enable Cloning | On | Master switch — disables all cloning when off |
-| Clone Messages | On | Clone messages in real time via webhooks. When disabled, webhook creation is also skipped during sync |
-| On-Demand Webhooks | On | Webhooks are only created when a channel receives its first message instead of during sync. Makes server cloning much faster |
+| Enable Cloning | On | Turns all cloning for this mapping on or off |
+| Clone Messages | On | Clone messages in real time through webhooks. When off, no webhooks are created during sync |
+| On-Demand Webhooks | On | Create a channel's webhook when it receives its first message instead of during sync, which makes the first sync faster |
 
 ## Messages
 
@@ -60,7 +60,7 @@ These settings control what Copycord syncs between the source and clone servers.
 | Clone Role Icons | Off | Clone role icons (requires Boost Level 2+) |
 | Clone Role Styles | Off | Clone role color styles (solid, gradient, holographic). Gradient/holographic styles require the clone server to have Boost Level 2+; otherwise the solid primary color is applied |
 
-## Server Identity
+## Server identity
 
 | Option | Default | Description |
 |--------|---------|-------------|
@@ -68,12 +68,12 @@ These settings control what Copycord syncs between the source and clone servers.
 | Clone Server Banner | Off | Clone the server banner |
 | Clone Invite Splash | Off | Clone the invite splash image |
 | Clone Discovery Splash | Off | Clone the discovery splash image |
-| Clone Server Tag | Off | Clone the server tag and badge. **Disabled** — Discord does not allow bots to set server tags yet; the toggle is inactive until they do |
+| Clone Server Tag | Off | Clone the server tag and badge. **Disabled**: Discord does not allow bots to set server tags yet, so the toggle is inactive until they do |
 | Sync Server Description | Off | Sync the server description |
 
-## Message Customization
+## Message customization
 
-These options are configured via the **Optional Message Features** popup in the mapping settings.
+These options are in the **Optional Message Features** window of the mapping.
 
 | Option | Default | Description |
 |--------|---------|-------------|
@@ -84,14 +84,31 @@ These options are configured via the **Optional Message Features** popup in the 
 | Append Timestamp | Off | Append the original message timestamp below the cloned message |
 | Append Author | Off | Append the original author's username below the cloned message |
 
-## Database Maintenance
+## Sending as users
+
+By default the bot posts cloned messages through webhooks. The **Token Message Cloning** section of a mapping sends them from Discord user accounts instead. The accounts must be members of the clone server.
+
+:::danger Tokens can be revoked
+This uses user tokens. Discord may revoke your tokens or disable them. Only use accounts you are willing to lose.
+:::
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| Auto-Clean Message DB | On | Automatically clean up message records older than 7 days |
+| Send messages as users | Off | Send cloned messages from the user accounts below instead of webhooks |
+| Account selection | Rotate evenly | **Rotate evenly** cycles through the accounts so each sends an equal share. **Sticky per author** always sends a source user's messages from the same account |
+| Mirror author nickname | Off | Sticky per author only: rename the assigned account in the clone server to the author's display name |
+| Mirror author avatar | Off | Sticky per author only: try to set the account's avatar to the author's |
+| Mirror author roles | Off | Sticky per author only: give the assigned account the cloned roles that match the author's roles |
+| When no account is free | Send with the webhook | What to do when no account can send a message, or every account already belongs to another author. **Send with the webhook**, **Drop the message**, or **Reuse the idle account**: take over the account that has not sent for the longest time, at least **Reuse after idle (minutes)** (default 30), and reset its nickname and roles for the new author. When no account has been idle that long, the webhook sends it |
+| Show typing indicator | Off | Show "typing…" briefly before each message |
+| Attachments as links | Off | Post links to the source attachments instead of uploading the files again |
+| Send through proxies | Off | Give each account its own proxy from the [proxy list](/docs/configuration/advanced#proxy-support). Recommended. When off, the accounts connect and send from the server's own IP address; when on with no proxies configured, they stay offline |
+| Send delay | 0 to 0 s | A random pause before each message, between the minimum and maximum, in seconds |
 
----
+To add accounts, click **Add user token**; for a new mapping, save it and open it again first. You can add one token or several at once; each is checked when you add it. The token menu has **Verify tokens**, **Release all tokens** and **Delete all tokens**.
 
-:::tip Recommended starting configuration
-Start with the defaults — they cover the most common use case (full channel and message cloning with roles and emojis). Enable additional sync options as needed. Options like Mirror Channel Permissions and Mirror Role Permissions add more API calls and may slow syncing on large servers.
-:::
+**Release all tokens** frees every saved account identity of the mapping. The tokens stay in the mapping and keep sending, and the nicknames and roles they applied in the clone server are reset. Authors get tokens assigned again as they post.
+
+## Recommended settings
+
+Start with the defaults: they clone channels, messages, roles and emojis. Turn on more options as you need them. Mirror Channel Permissions and Mirror Role Permissions make more requests to Discord and can slow syncs on large servers.

@@ -6,55 +6,49 @@ title: What is Copycord?
 
 # What is Copycord?
 
-**Copycord** is the ultimate open-source Discord server mirroring tool. It lets you clone entire Discord servers — channels, roles, emojis, stickers, and full message history — while keeping everything in perfect sync with real-time message forwarding and automatic structure updates.
+Copycord is an open-source tool that clones Discord servers. It copies channels, roles, emojis, stickers and message history into a server you own, then keeps the clone in sync as the source server changes.
 
 ## How it works
 
-Copycord runs three lightweight services that work together:
+Copycord runs as one app, started with `copycord run` or one Docker container. It has three parts:
 
-| Service | Role | What it does |
-|---------|------|-------------|
-| **Client** | Source watcher | A self-bot that monitors your source server for new messages, edits, deletes, and structure changes |
-| **Server** | Clone manager | A Discord bot that manages the cloned server — creates channels, posts messages via webhooks, syncs roles |
-| **Admin** | Web dashboard | A FastAPI web app where you configure mappings, manage filters, run backfills, and monitor everything |
+| Part | What it does |
+|------|--------------|
+| **Client** | Logs in with a Discord user account and watches the source server for new messages, edits, deletions and changes to channels and roles. |
+| **Server** | A Discord bot in your clone server. It creates channels, posts messages through webhooks and syncs roles. |
+| **Dashboard** | A web page at `http://localhost:8080` where you set up clones and filters, run tasks such as backfills and exports, and watch the logs. |
 
 ```
-Source Server ──► Client (self-bot) ──► Server (bot) ──► Clone Server
-                                           ▲
-                                           │
-                                     Admin Dashboard
-                                    (localhost:8080)
+Source server ──► Client (user account) ──► Server (bot) ──► Clone server
+                                               ▲
+                                               │
+                                           Dashboard
 ```
 
-## Key features
+## Features
 
-- **Multi-server cloning** — Mirror multiple servers simultaneously
-- **Real-time message sync** — Messages, edits, and deletes forwarded instantly via webhooks
-- **Dynamic structure sync** — New channels, roles, renames, and deletions auto-synced
-- **Deep history import** — Backfill entire channel histories, not just new messages
-- **Message forwarding** — Forward messages to Telegram, Pushover, or any webhook
-- **Advanced filtering** — Whitelist/exclude channels, block keywords, rewrite text
-- **Custom branding** — Rename channels, customize webhook names and avatars
-- **Member scraper** — Export user IDs, usernames, avatars, and bios
-- **DM export** — Export direct message history to JSON
-- **Announcement system** — Keyword-triggered notifications with user subscriptions
-- **Database backups** — Automatic daily backups with restore capability
-- **Web dashboard** — Modern UI to manage everything from your browser
+- **Several servers at once**: clone as many source servers as you need, each into its own clone server.
+- **Real-time messages**: new messages, edits and deletions appear in the clone within seconds.
+- **Structure sync**: new, renamed and deleted channels and roles are applied to the clone.
+- **Tasks**: copy channel history, purge messages or assets, export messages and DMs, download avatars and list server members, with progress and a history of every run.
+- **Forwarding**: send messages to Telegram, Pushover or a Discord webhook, for example as keyword alerts.
+- **Filters**: include or exclude channels, block keywords and rewrite text.
+- **Custom names**: rename channels and set webhook names and avatars.
+- **Sending as users**: post cloned messages from user accounts instead of webhooks.
+- **Proxies**: route the client through HTTP or SOCKS5 proxies, with rotation and failover.
+- **Backups**: a daily database backup, plus `copycord backup` and `copycord restore`.
+- **Command line**: install, update, run in the background and check your setup with the [`copycord` command](/docs/cli).
 
-## Quick start
+## Get started
 
-The fastest way to get running:
+To install Copycord and clone your first server, follow the [Quick Start](/docs/getting-started/quick-start). To run it in a container, see [Docker Install](/docs/getting-started/docker-install). If you run Copycord v3, see [Upgrading from v3](/docs/getting-started/upgrading-from-v3).
 
-1. [Set up your Discord tokens](/docs/getting-started/prerequisites)
-2. [Install with Docker](/docs/getting-started/docker-install) (recommended) or [manually](/docs/getting-started/manual-install)
-3. [Configure your first clone](/docs/getting-started/first-run)
-
-:::warning Self-Bot Notice
-Copycord uses self-bot functionality (logging into Discord with a user token), which is against Discord's Terms of Service and could lead to account suspension. We strongly recommend using an **alternate account** to minimize risk.
+:::warning Use an alternate account
+The client logs in to Discord with a user token. This is against Discord's Terms of Service and can get the account suspended. Use an alternate account, not your main one.
 :::
 
 ## Support
 
-- **Discord**: [Join our community](https://discord.gg/ArFdqrJHBj)
-- **Issues**: [Report bugs or request features](https://github.com/Copycord/Copycord/issues)
-- **Support the project**: [Buy us a coffee](https://ko-fi.com/A0A41KPDX4)
+- **Discord**: [join the community server](https://discord.gg/ArFdqrJHBj)
+- **Issues**: [report a bug or request a feature](https://github.com/Copycord/Copycord/issues)
+- **Donations**: [support the project on Ko-fi](https://ko-fi.com/A0A41KPDX4)

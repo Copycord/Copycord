@@ -7,7 +7,7 @@ avatar URL is what makes "has it changed?" free.
 """
 import pytest
 
-from server.token_avatar import (
+from copycord.server.token_avatar import (
     avatar_hash_from_url,
     to_data_uri,
 )
@@ -81,7 +81,7 @@ class _Session:
 class TestFetchAvatar:
     @pytest.mark.asyncio
     async def test_returns_bytes_and_type(self):
-        from server.token_avatar import fetch_avatar
+        from copycord.server.token_avatar import fetch_avatar
 
         got = await fetch_avatar(_Session(_Resp(200, b"\x89PNG rest")), URL)
         assert got is not None
@@ -91,45 +91,45 @@ class TestFetchAvatar:
 
     @pytest.mark.asyncio
     async def test_detects_a_gif(self):
-        from server.token_avatar import fetch_avatar
+        from copycord.server.token_avatar import fetch_avatar
 
         got = await fetch_avatar(_Session(_Resp(200, b"GIF89a rest")), URL)
         assert got[1] == "image/gif"
 
     @pytest.mark.asyncio
     async def test_a_bad_response_is_not_an_avatar(self):
-        from server.token_avatar import fetch_avatar
+        from copycord.server.token_avatar import fetch_avatar
 
         assert await fetch_avatar(_Session(_Resp(404)), URL) is None
 
     @pytest.mark.asyncio
     async def test_empty_body_is_rejected(self):
-        from server.token_avatar import fetch_avatar
+        from copycord.server.token_avatar import fetch_avatar
 
         assert await fetch_avatar(_Session(_Resp(200, b"")), URL) is None
 
     @pytest.mark.asyncio
     async def test_oversized_image_is_rejected(self):
-        from server.token_avatar import MAX_AVATAR_BYTES, fetch_avatar
+        from copycord.server.token_avatar import MAX_AVATAR_BYTES, fetch_avatar
 
         huge = b"\x89PNG" + b"x" * MAX_AVATAR_BYTES
         assert await fetch_avatar(_Session(_Resp(200, huge)), URL) is None
 
 
-# --- the change-detection and skip logic in the identity manager -------------
+# the change-detection and skip logic in the identity manager
 
 import logging  # noqa: E402
 import os  # noqa: E402
 import tempfile  # noqa: E402
 
-from common.db import DBManager  # noqa: E402
-from server.token_identity import TokenIdentityManager  # noqa: E402
+from copycord.common.db import DBManager  # noqa: E402
+from copycord.server.token_identity import TokenIdentityManager  # noqa: E402
 
 H2 = "b" * 32
 URL2 = f"https://cdn.discordapp.com/avatars/429748829756325889/{H2}.png"
 MAPPING, AUTHOR, CLONE_GUILD = "m1", "author-1", 5000
 TOKENS = [{"token_id": "t1", "token_value": "TOK1", "user_id": "900"}]
-ON = {"USER_TOKEN_STICKY_AVATAR": True, "USER_TOKEN_STRATEGY": "sticky_author"}
+ON = {"USER_TOKEN_STICKY_AVATAR": True}
 
 
 def _db():
@@ -144,8 +144,7 @@ def _db():
 
 
 def _manager(db, *, succeed=True):
-    import server.token_identity as ti
-
+    import copycord.server.token_identity as ti
     m = TokenIdentityManager(
         bot=None, db=db, logger=logging.getLogger("test"), session_provider=lambda: None
     )
@@ -246,3 +245,92 @@ class TestFailureIsNotRetried:
         await _prepare(m, URL)
         m.clear_bad_tokens()
         assert not m._avatar_skip
+
+
+# The avatar session's gateway frames: the same as the selfclient's.
+
+import asyncio  # noqa: E402
+import json  # noqa: E402
+
+import copycord.server.token_avatar as token_avatar  # noqa: E402
+
+
+class _FakeGatewayWS:
+    def __init__(self, frames):
+        self.frames = [json.dumps(f).encode() for f in frames]
+        self.sent = []
+
+    async def recv(self):
+        if not self.frames:
+            await asyncio.sleep(3600)
+        return self.frames.pop(0), 0
+
+    async def send_json(self, payload):
+        self.sent.append(json.loads(json.dumps(payload)))
+
+    async def close(self):
+        pass
+
+
+class TestAvatarGatewaySession:
+    @pytest.mark.asyncio
+    async def test_connect_sends_the_browser_order(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        ws = _FakeGatewayWS(
+            [
+                {"op": 10, "d": {"heartbeat_interval": 20}},
+                {"op": 0, "t": "READY", "s": 1, "d": {}},
+            ]
+        )
+
+        class _Session:
+            async def ws_connect(self, url, proxy=None):
+                dialled.append(proxy)
+                return ws
+
+        dialled = []
+
+        async def _tls(token, use_proxy=False):
+            return _Session()
+
+        monkeypatch.setattr(token_avatar, "get_tls_session", _tls)
+        import logging as _logging
+
+        gw = token_avatar.GatewaySession("avatar-token", _logging.getLogger("t"))
+        try:
+            assert await gw.connect() is True
+            # the gateway socket goes through the token's proxy, never direct
+            assert dialled == ["http://proxy.test:8080"]
+            await asyncio.sleep(0.1)
+        finally:
+            await gw.close()
+
+        # An unfocused tab: op 2, op 4, then op 40 heartbeats; never op 41.
+        ops = [m["op"] for m in ws.sent]
+        assert ops[:3] == [2, 4, 40]
+        assert set(ops[2:]) == {40}
+        for beat in ws.sent[2:]:
+            assert beat["d"]["qos"] == {"active": False, "ver": 31, "reasons": []}
+        assert ws.sent[1]["d"] == {
+            "guild_id": None,
+            "channel_id": None,
+            "self_mute": True,
+            "self_deaf": False,
+            "self_video": False,
+            "flags": 2,
+        }
+        d = ws.sent[0]["d"]
+        assert list(d) == [
+            "token",
+            "capabilities",
+            "properties",
+            "presence",
+            "compress",
+            "client_state",
+            "qos_token",
+        ]
+        assert d["capabilities"] == 1767421
+        assert d["qos_token"] == "CgIIAQ=="
+        assert d["presence"] == {"status": "unknown", "since": 0, "activities": [], "afk": False}
+        assert d["properties"] == token_avatar.gateway_properties("avatar-token")
+        assert d["properties"]["client_app_state"] == "unfocused"

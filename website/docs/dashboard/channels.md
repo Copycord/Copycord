@@ -5,54 +5,37 @@ title: Channels
 
 # Channels
 
-The **Channels** page lets you view the channel structure of your cloned servers and customize how channels appear.
+The **Channels** page shows the channels of each mapping and their clones. Use it to rename channels in the clone, copy channel IDs, block a channel from cloning and delete orphans.
 
-## Viewing channels
+The page loads once both the server bot and the client are running. To import the message history of channels, use the [Backfill channels](/docs/dashboard/backfill) task instead.
 
-For each guild mapping, you can see:
+## View a mapping's channels
 
-- All **categories** and their child channels
-- **Text channels**, **voice channels**, **stage channels**, and **forum channels**
-- The mapping between source channel IDs and clone channel IDs
-- Whether a webhook is active for each channel
+1. In **Guild mapping**, pick the mapping.
+2. Optional: narrow the list. Type a name or ID in **Search channels**, pick **All channels**, **Orphans only** or **Non-orphans only** in **Filter**, or pick **Name**, **Category** or **Type** in **Sort**.
 
-## Customizing channel names
+The page shows the host server's categories and channels as a tree. Each row shows the channel's state: cloned, **Not cloned yet**, customized or **Orphan**.
 
-You can rename cloned channels to anything you want without affecting the source server:
+Each channel and category row has a menu with these actions:
 
-1. Navigate to the **Channels** page
-2. Find the channel you want to rename
-3. Enter the new name
-4. Click **Save**
+- **Customize** or **Customize category**: give the clone a custom name. Shown once the channel is cloned.
+- **Copy original channel ID** and **Copy clone channel ID**, or **Copy original category ID** and **Copy clone category ID**.
+- **Add channel to blacklist** or **Add category to blacklist**: add it to the mapping's [filters](/docs/dashboard/filters), so it is no longer cloned.
+- **Delete orphan** or **Delete orphan category**: on an orphan, delete it from the clone server.
 
-The custom name persists even if the source channel is renamed — Copycord will keep your custom name instead of syncing the rename.
+## Rename a channel in the clone
 
-:::tip Category names
-You can also customize category names the same way. This lets you completely rebrand the clone server's layout.
-:::
+1. Open the menu on the channel's row and click **Customize**.
+2. In **Custom channel name**, enter the new name. To go back to the original name, leave it empty.
+3. Click **Save**.
 
-## Channel types
+The custom name stays when the source channel is renamed. To rename a category, use **Customize category** and **Custom category name** the same way. The source server is never changed.
 
-Copycord supports cloning all Discord channel types:
+## Delete orphans
 
-| Type | Cloned? | Messages? | Notes |
-|------|---------|-----------|-------|
-| **Text channels** | Yes | Yes | Full message, edit, and delete sync |
-| **Voice channels** | Yes | No | Structure only (configurable) |
-| **Stage channels** | Yes | No | Structure only (configurable) |
-| **Forum channels** | Yes | Yes | Posts, tags, and guidelines synced |
-| **Threads** | Yes | Yes | Automatically created when source thread exists |
-| **Categories** | Yes | N/A | Organizational structure preserved |
+An orphan is a channel or category that exists in the clone but no longer exists in the host server. The page checks for orphans when it loads a mapping and marks them **Orphan**.
 
-## Channel properties
+- To delete one orphan, open the menu on its row, click **Delete orphan** or **Delete orphan category**, and confirm.
+- To delete all of them, click **Delete *n* orphans** in the toolbar, then click **Delete all** to confirm.
 
-Depending on your [cloning options](/docs/configuration/cloning-options), Copycord can sync these channel properties:
-
-- **Name** — Channel name (enabled by default)
-- **Position** — Channel ordering (enabled by default)
-- **Topic** — Channel description/topic
-- **NSFW flag** — Age-restricted setting
-- **Slowmode** — Message cooldown timer
-- **Permissions** — Channel-level permission overwrites
-- **Voice properties** — Bitrate and user limit
-- **Forum properties** — Layout, tags, and posting guidelines
+Which channel types are cloned, and which channel properties are kept in sync, is described in [Structure sync](/docs/features/structure-sync).

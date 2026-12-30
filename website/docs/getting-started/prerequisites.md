@@ -1,49 +1,57 @@
 ---
-sidebar_position: 1
-title: Prerequisites
+sidebar_position: 7
+title: Requirements
+description: Supported systems, what the installer brings and the hardware Copycord needs.
 ---
 
-# Prerequisites
+import Tabs from '@theme/Tabs';
+import TabItem from '@theme/TabItem';
 
-Before installing Copycord, you'll need a few things ready.
+# Requirements
 
-## Requirements
+Check that your computer can run Copycord and that you have the Discord tokens it needs.
 
-### For Docker install (recommended)
+## Systems
 
-- [Docker](https://www.docker.com/products/docker-desktop) and Docker Compose
-- A Discord **bot token** (for the server bot)
-- A Discord **user token** (for the client self-bot)
+<Tabs groupId="os" queryString>
+<TabItem value="unix" label="Linux / macOS" default>
 
-### For manual install
+- A recent Linux distribution or macOS
+- `curl` or `wget`
+- A normal user account: the installer does not run as root
 
-- **Any version of Python 3.11**
-- **Node.js** (LTS) + **npm**
-- A Discord **bot token**
-- A Discord **user token**
+</TabItem>
+<TabItem value="windows" label="Windows">
 
-:::tip Which install method should I use?
-**Docker** is recommended for most users — it handles all dependencies automatically and is easy to update. Choose the **manual install** if you prefer not to use Docker or want more control over the setup.
-:::
+- Windows 10 or 11
+- PowerShell, opened as your normal user, not as Administrator
 
-## What you'll need from Discord
+</TabItem>
+<TabItem value="docker" label="Docker">
 
-You need **two tokens** to run Copycord:
+- [Docker](https://docs.docker.com/get-docker/) with Docker Compose
 
-| Token | What it is | Where it's used |
-|-------|-----------|----------------|
-| **Bot Token** | A token from the Discord Developer Portal for a bot application | The **server** component — manages the clone server |
-| **User Token** | Your personal Discord account token (or an alt account) | The **client** component — reads messages from the source server |
+</TabItem>
+</Tabs>
 
-The next page walks you through obtaining both tokens and setting up your Discord bot.
+The installer brings Python 3.14 and every package Copycord needs. A release install, the default, never needs git. To [test a branch](/docs/getting-started/manual-install#branches), Copycord uses git and Node.js; you do not need to install either yourself, because the installer sets them up when they are missing.
 
-## System requirements
+## Discord tokens
 
-Copycord is lightweight and runs comfortably on:
+| Token | What it is | Used by |
+|-------|------------|---------|
+| **Bot token** | The token of a bot application from the Discord Developer Portal | The server part, which manages the clone server |
+| **User token** | The token of a Discord account, ideally an alternate account | The client part, which reads the source servers |
 
-- **1 CPU core**
-- **512 MB RAM** (1 GB recommended for large servers)
-- **1 GB disk space** (more if backfilling history or storing backups)
+To get both, follow [Discord Setup](/docs/getting-started/discord-setup).
+
+## Hardware
+
+- 1 CPU core
+- 512 MB of memory, or 1 GB for large servers
+- 1 GB of disk space, plus room for copied history and backups
 - A stable internet connection
 
-Copycord runs on **Windows**, **Linux**, and **macOS**.
+## Installer or Docker
+
+Use the installer to run Copycord directly on your computer or server; it can also run Copycord as a background service. Use Docker if you already run your apps in containers. Both run the same Copycord.

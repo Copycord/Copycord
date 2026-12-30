@@ -1,0 +1,14 @@
+# Builds and runs Copycord from the local checkout.
+services:
+  copycord:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: copycord
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./data:/data
+    environment:
+      - PASSWORD=copycord
+      - COPYCORD_ENV=dev

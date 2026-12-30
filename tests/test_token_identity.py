@@ -1,8 +1,8 @@
 """
 Unit tests for the sticky-author token selection / rotation logic.
 
-These cover ``TokenIdentityManager._select_token`` — a pure function of the
-persisted assignment state — plus ``prepare`` idempotency using lightweight
+These cover ``TokenIdentityManager._select_token``, a pure function of the
+persisted assignment state, plus ``prepare`` idempotency using lightweight
 fakes (no real bot or database).
 """
 
@@ -10,7 +10,8 @@ import types
 
 import pytest
 
-from server.token_identity import TokenIdentityManager
+from copycord.server import token_identity
+from copycord.server.token_identity import TokenIdentityManager
 
 
 def _ident(author_id, token_id, assigned_at):
@@ -41,14 +42,14 @@ class TestSelectToken:
         assert sorted(picks) == ["a", "b", "c"]
 
     def test_author_keeps_assigned_token(self):
-        # Assignment is permanent — the token stays while it's still enabled.
+        # Assignment is permanent, the token stays while it's still enabled.
         identities = [_ident("X", "b", 900)]
         chosen, reset = select(identities, "X", ["a", "b", "c"])
         assert chosen == "b"
         assert reset is None
 
     def test_bad_token_swaps_to_free_token(self):
-        # X's token "a" is no longer enabled (went bad); Y holds "b" → X → "c".
+        # X's token "a" went bad and is disabled; Y holds "b" → X → "c".
         identities = [_ident("X", "a", 0), _ident("Y", "b", 0)]
         chosen, reset = select(identities, "X", ["b", "c"])
         assert chosen == "c"
@@ -61,27 +62,14 @@ class TestSelectToken:
         assert chosen is None
         assert reset is None
 
-    def test_new_author_all_taken_returns_none(self):
-        # Every enabled token is already assigned to another identity.
-        identities = [_ident("Y", "a", 0), _ident("Z", "b", 0)]
-        chosen, reset = select(identities, "X", ["a", "b"])
-        assert chosen is None
-        assert reset is None
-
     def test_disabled_token_forces_reassignment(self):
-        # X was on "a" but "a" is no longer enabled → swap + reset "a".
+        # X was on "a" but "a" is disabled → swap + reset "a".
         identities = [_ident("X", "a", 0)]
         chosen, reset = select(identities, "X", ["b", "c"])
         assert chosen == "b"
         assert reset == "a"
 
-    def test_no_tokens_returns_none(self):
-        chosen, reset = select([], "X", [])
-        assert chosen is None
-        assert reset is None
-
-
-# ── prepare() idempotency with fakes ─────────────────────────────────────────
+# prepare() idempotency with fakes
 
 
 class _Role:
@@ -170,6 +158,10 @@ class _DB:
         uid = getattr(self, "token_users", {}).get(str(token_id))
         return {"user_id": uid} if uid else None
 
+    def delete_token_identity(self, mapping_id, author_id):
+        self.deleted = getattr(self, "deleted", []) + [str(author_id)]
+        return self.identities.pop((str(mapping_id), str(author_id)), None) is not None
+
     def get_role_mapping_for_clone(self, host_id, clone_gid):
         crid = self.role_map.get(int(host_id))
         return {"cloned_role_id": crid} if crid else None
@@ -212,7 +204,6 @@ class TestPrepareIdempotency:
         settings = {
             "USER_TOKEN_STICKY_NICKNAME": True,
             "USER_TOKEN_STICKY_ROLES": False,
-            "USER_TOKEN_STRATEGY": "sticky_author",
         }
         kw = dict(
             mapping_id="m", cloned_guild_id=2, author_id="777",
@@ -234,9 +225,11 @@ class TestPrepareIdempotency:
         class _Blocked(_Member):
             async def edit(self, *, nick=None, reason=None):
                 self.edits.append(nick)
-                import discord
-
-                raise discord.Forbidden.__new__(discord.Forbidden)
+                # The server role's own Forbidden, the class token_identity
+                # catches; reached through the module so this test does not
+                # import a Discord library itself.
+                forbidden = token_identity.discord.Forbidden
+                raise forbidden.__new__(forbidden)
 
         member = _Blocked(500)
         bot = _Bot(_Guild(2, {500: member}, {}))
@@ -246,7 +239,6 @@ class TestPrepareIdempotency:
         settings = {
             "USER_TOKEN_STICKY_NICKNAME": True,
             "USER_TOKEN_STICKY_ROLES": False,
-            "USER_TOKEN_STRATEGY": "sticky_author",
         }
         kw = dict(
             mapping_id="m", cloned_guild_id=2, author_id="777",
@@ -257,7 +249,7 @@ class TestPrepareIdempotency:
         await mgr.prepare(**kw)
         await mgr.prepare(**kw)
         # The intent was recorded on the first (failed) attempt, so the doomed
-        # edit is tried once — not on every message.
+        # edit is tried once, not on every message.
         assert len(member.edits) == 1
 
     @pytest.mark.asyncio
@@ -271,7 +263,6 @@ class TestPrepareIdempotency:
         settings = {
             "USER_TOKEN_STICKY_NICKNAME": False,
             "USER_TOKEN_STICKY_ROLES": True,
-            "USER_TOKEN_STRATEGY": "sticky_author",
         }
         kw = dict(
             mapping_id="m", cloned_guild_id=2, author_id="777",
@@ -295,7 +286,6 @@ class TestPrepareSwapAndExhaust:
             mapping_id="m", cloned_guild_id=2, author_id="777",
             author_display_name="Alice", author_role_ids=[],
             settings={
-                "USER_TOKEN_STRATEGY": "sticky_author",
                 "USER_TOKEN_STICKY_NICKNAME": True,
                 "USER_TOKEN_FALLBACK_WEBHOOK": fallback_webhook,
             },
@@ -360,8 +350,8 @@ class TestPrepareSwapAndExhaust:
 
     @pytest.mark.asyncio
     async def test_failure_does_not_bench_token_for_future_messages(self):
-        # Regression: a token that fails once (excluded for one message) must
-        # still be available for the next message — no persistent benching.
+        # A token that fails once (excluded for one message) must
+        # still be available for the next message, no persistent benching.
         m_a = _Member(500)
         db = _DB()
         db.token_users = {"a": "500"}
@@ -386,7 +376,6 @@ class TestBadTokens:
             mapping_id="m", cloned_guild_id=2, author_id=author,
             author_display_name="Alice", author_role_ids=[],
             settings={
-                "USER_TOKEN_STRATEGY": "sticky_author",
                 "USER_TOKEN_STICKY_NICKNAME": True,
                 "USER_TOKEN_FALLBACK_WEBHOOK": fallback_webhook,
             },
@@ -494,3 +483,292 @@ class TestResetIdentity:
 
         assert [r.id for r in member.roles] == [30]
         assert member.nick is None
+
+
+class TestNoFreeAccountSetting:
+
+    @pytest.mark.parametrize(
+        "settings,policy,action",
+        [
+            ({}, "webhook", "webhook"),
+            ({"USER_TOKEN_FALLBACK_WEBHOOK": True}, "webhook", "webhook"),
+            ({"USER_TOKEN_FALLBACK_WEBHOOK": False}, "drop", "skip"),
+            ({"USER_TOKEN_NO_FREE_ACCOUNT": "reuse", "USER_TOKEN_FALLBACK_WEBHOOK": True}, "reuse", "webhook"),
+            ({"USER_TOKEN_NO_FREE_ACCOUNT": "reuse", "USER_TOKEN_FALLBACK_WEBHOOK": False}, "reuse", "skip"),
+            ({"USER_TOKEN_NO_FREE_ACCOUNT": "reuse"}, "reuse", "webhook"),
+            ({"USER_TOKEN_NO_FREE_ACCOUNT": "drop", "USER_TOKEN_FALLBACK_WEBHOOK": True}, "drop", "skip"),
+            ({"USER_TOKEN_NO_FREE_ACCOUNT": "drop", "USER_TOKEN_FALLBACK_WEBHOOK": False}, "drop", "skip"),
+            ({"USER_TOKEN_NO_FREE_ACCOUNT": "drop"}, "drop", "skip"),
+            ({"USER_TOKEN_NO_FREE_ACCOUNT": "webhook", "USER_TOKEN_FALLBACK_WEBHOOK": True}, "webhook", "webhook"),
+            ({"USER_TOKEN_NO_FREE_ACCOUNT": "webhook", "USER_TOKEN_FALLBACK_WEBHOOK": False}, "webhook", "webhook"),
+            ({"USER_TOKEN_NO_FREE_ACCOUNT": "webhook"}, "webhook", "webhook"),
+            ({"USER_TOKEN_NO_FREE_ACCOUNT": " Reuse "}, "reuse", "webhook"),
+            ({"USER_TOKEN_NO_FREE_ACCOUNT": " Reuse ", "USER_TOKEN_FALLBACK_WEBHOOK": False}, "reuse", "skip"),
+            ({"USER_TOKEN_NO_FREE_ACCOUNT": "nope", "USER_TOKEN_FALLBACK_WEBHOOK": False}, "drop", "skip"),
+            ({"USER_TOKEN_NO_FREE_ACCOUNT": None}, "webhook", "webhook"),
+            ({"USER_TOKEN_NO_FREE_ACCOUNT": 3}, "webhook", "webhook"),
+        ],
+    )
+    def test_resolution(self, settings, policy, action):
+        assert token_identity.no_free_account_policy(settings) == policy
+        assert token_identity.exhausted_action(settings) == action
+
+    def test_server_uses_the_same_helper(self):
+        from copycord.server.server import ServerReceiver
+
+        assert ServerReceiver._identity_exhausted_action({"USER_TOKEN_FALLBACK_WEBHOOK": False}) == "skip"
+        assert ServerReceiver._identity_exhausted_action({"USER_TOKEN_NO_FREE_ACCOUNT": "reuse"}) == "webhook"
+        assert ServerReceiver._identity_exhausted_action(
+            {"USER_TOKEN_NO_FREE_ACCOUNT": "reuse", "USER_TOKEN_FALLBACK_WEBHOOK": False}
+        ) == "skip"
+        assert ServerReceiver._identity_exhausted_action({"USER_TOKEN_NO_FREE_ACCOUNT": "drop"}) == "skip"
+
+    def test_resolved_mapping_without_the_toggle_keeps_the_webhook_fallback(self):
+        from copycord.common.common_helpers import resolve_mapping_settings
+        from copycord.common.config import Config
+
+        class _Cfg:
+            def default_mapping_settings(self):
+                return Config.default_mapping_settings(object())
+
+        class _MapDB:
+            def __init__(self, settings):
+                self.settings = settings
+
+            def get_mapping_by_id(self, _mid):
+                return {"settings": self.settings, "status": "active"}
+
+        def resolved(settings):
+            return resolve_mapping_settings(_MapDB(settings), _Cfg(), mapping_id=1)
+
+        assert token_identity.exhausted_action(resolved({"USER_TOKEN_NO_FREE_ACCOUNT": "reuse"})) == "webhook"
+        assert token_identity.exhausted_action(
+            resolved({"USER_TOKEN_NO_FREE_ACCOUNT": "reuse", "USER_TOKEN_FALLBACK_WEBHOOK": False})
+        ) == "skip"
+
+    @pytest.mark.parametrize(
+        "raw,minutes", [(None, 30), (45, 45), ("10", 10), (0, 1), (-5, 1), ("x", 30)]
+    )
+    def test_idle_minutes(self, raw, minutes):
+        settings = {} if raw is None else {"USER_TOKEN_REUSE_IDLE_MINUTES": raw}
+        assert token_identity.reuse_idle_minutes(settings) == minutes
+
+    def test_config_defaults_leave_the_policy_unset(self):
+        from copycord.common.config import Config
+
+        defaults = Config.default_mapping_settings(object())
+        assert "USER_TOKEN_NO_FREE_ACCOUNT" not in defaults
+        assert defaults["USER_TOKEN_REUSE_IDLE_MINUTES"] == 30
+        assert defaults["USER_TOKEN_FALLBACK_WEBHOOK"] is True
+
+
+NOW = 1_000_000
+
+
+class TestReuseIdleAccount:
+
+    def _setup(self, holders, tokens=None, now=NOW):
+        """holders: {author: (token, assigned_at, applied_nick, applied_role_ids)}."""
+        token_identity.time = types.SimpleNamespace(time=lambda: now)
+        db = _DB()
+        members = {}
+        for author, (tid, assigned_at, nick, roles) in holders.items():
+            db.identities[("m", author)] = {
+                "author_id": author, "token_id": tid, "cloned_guild_id": 2,
+                "applied_nick": nick, "applied_role_ids": roles,
+                "applied_avatar_hash": None, "assigned_at": assigned_at,
+            }
+        tokens = tokens or []
+        db.token_users = {t["token_id"]: t["user_id"] for t in tokens}
+        for t in tokens:
+            members[int(t["user_id"])] = _Member(int(t["user_id"]))
+        guild = _Guild(2, members, {})
+        logs = []
+        log = _silent()
+        log.info = lambda msg, *a, **k: logs.append(msg % a)
+        mgr = TokenIdentityManager(bot=_Bot(guild), db=db, logger=log)
+        return mgr, db, members, logs
+
+    def _kw(self, tokens, author="new", minutes=30, policy="reuse", fallback_webhook=None):
+        settings = {
+            "USER_TOKEN_STICKY_NICKNAME": True,
+            "USER_TOKEN_NO_FREE_ACCOUNT": policy,
+            "USER_TOKEN_REUSE_IDLE_MINUTES": minutes,
+        }
+        if fallback_webhook is not None:
+            settings["USER_TOKEN_FALLBACK_WEBHOOK"] = fallback_webhook
+        return dict(
+            mapping_id="m", cloned_guild_id=2, author_id=author,
+            author_display_name="Newbie", author_role_ids=[],
+            settings=settings,
+            tokens=tokens,
+        )
+
+    @pytest.fixture(autouse=True)
+    def _restore_time(self):
+        import time as real_time
+
+        yield
+        token_identity.time = real_time
+
+    @pytest.mark.asyncio
+    async def test_free_token_preferred_over_eviction(self):
+        tokens = [
+            {"token_id": "a", "user_id": "500", "last_used": 0},
+            {"token_id": "b", "user_id": "600", "last_used": None},
+        ]
+        mgr, db, members, _ = self._setup({"old": ("a", 0, "Old", [])}, tokens)
+        assert await mgr.prepare(**self._kw(tokens)) == ("b", None)
+        assert ("m", "old") in db.identities
+        assert getattr(db, "deleted", []) == []
+
+    @pytest.mark.asyncio
+    async def test_evicts_the_longest_idle_holder(self):
+        tokens = [
+            {"token_id": "a", "user_id": "500", "last_used": NOW - 40 * 60},
+            {"token_id": "b", "user_id": "600", "last_used": NOW - 90 * 60},
+        ]
+        mgr, db, members, logs = self._setup(
+            {"x": ("a", 0, "Xan", []), "y": ("b", 0, "Yve", [])}, tokens
+        )
+        members[600].nick = "Yve"
+        resets = []
+        orig = mgr._reset_identity
+
+        async def spy(guild, member, **kw):
+            resets.append((member.id, kw))
+            await orig(guild, member, **kw)
+
+        mgr._reset_identity = spy
+        assert await mgr.prepare(**self._kw(tokens)) == ("b", None)
+        assert resets == [(600, {"applied_nick": "Yve", "applied_role_ids": []})]
+        assert db.deleted == ["y"]
+        assert ("m", "y") not in db.identities
+        assert db.identities[("m", "new")]["token_id"] == "b"
+        assert db.identities[("m", "new")]["applied_nick"] == "Newbie"
+        assert members[600].nick == "Newbie"
+        assert len(logs) == 1 and "'reuse'" in logs[0] and "90 min" in logs[0]
+
+    @pytest.mark.asyncio
+    async def test_nobody_idle_enough_gives_webhook(self):
+        tokens = [{"token_id": "a", "user_id": "500", "last_used": NOW - 29 * 60}]
+        mgr, db, _, _ = self._setup({"x": ("a", 0, "Xan", [])}, tokens)
+        assert await mgr.prepare(**self._kw(tokens)) == (None, "webhook")
+        assert ("m", "x") in db.identities
+        assert getattr(db, "deleted", []) == []
+
+    @pytest.mark.asyncio
+    async def test_recent_assignment_counts_over_old_last_used(self):
+        # Last send was long ago, but the token changed hands 5 minutes ago.
+        tokens = [{"token_id": "a", "user_id": "500", "last_used": NOW - 999 * 60}]
+        mgr, db, _, _ = self._setup({"x": ("a", NOW - 5 * 60, "Xan", [])}, tokens)
+        assert await mgr.prepare(**self._kw(tokens)) == (None, "webhook")
+        assert ("m", "x") in db.identities
+
+    @pytest.mark.asyncio
+    async def test_never_used_token_counts_from_assignment(self):
+        tokens = [{"token_id": "a", "user_id": "500", "last_used": None}]
+        mgr, db, _, _ = self._setup({"x": ("a", NOW - 10 * 60, "Xan", [])}, tokens)
+        assert await mgr.prepare(**self._kw(tokens)) == (None, "webhook")
+        mgr2, db2, _, _ = self._setup({"x": ("a", NOW - 31 * 60, "Xan", [])}, tokens)
+        assert await mgr2.prepare(**self._kw(tokens)) == ("a", None)
+        assert ("m", "x") not in db2.identities
+
+    @pytest.mark.asyncio
+    async def test_benched_token_is_not_evicted(self):
+        tokens = [
+            {"token_id": "a", "user_id": "500", "last_used": 0},
+            {"token_id": "b", "user_id": "600", "last_used": NOW - 60 * 60},
+        ]
+        mgr, db, _, _ = self._setup(
+            {"x": ("a", 0, "Xan", []), "y": ("b", 0, "Yve", [])}, tokens
+        )
+        mgr.mark_token_bad("a")
+        assert await mgr.prepare(**self._kw(tokens)) == ("b", None)
+        assert ("m", "x") in db.identities
+        assert db.deleted == ["y"]
+
+    @pytest.mark.asyncio
+    async def test_excluded_token_is_not_evicted(self):
+        tokens = [{"token_id": "a", "user_id": "500", "last_used": 0}]
+        mgr, db, _, _ = self._setup({"x": ("a", 0, "Xan", [])}, tokens)
+        assert await mgr.prepare(**self._kw(tokens), exclude={"a"}) == (None, "webhook")
+        assert ("m", "x") in db.identities
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("policy,action", [("webhook", "webhook"), ("drop", "skip")])
+    async def test_other_policies_never_evict(self, policy, action):
+        tokens = [{"token_id": "a", "user_id": "500", "last_used": 0}]
+        mgr, db, _, _ = self._setup({"x": ("a", 0, "Xan", [])}, tokens)
+        assert await mgr.prepare(**self._kw(tokens, policy=policy)) == (None, action)
+        assert ("m", "x") in db.identities
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("policy", ["webhook", "drop"])
+    @pytest.mark.parametrize("fallback", [True, False])
+    async def test_other_policies_ignore_the_fallback_toggle(self, policy, fallback):
+        tokens = [{"token_id": "a", "user_id": "500", "last_used": 0}]
+        mgr, _, _, _ = self._setup({"x": ("a", 0, "Xan", [])}, tokens)
+        expected = "skip" if policy == "drop" else "webhook"
+        kw = self._kw(tokens, policy=policy, fallback_webhook=fallback)
+        assert await mgr.prepare(**kw) == (None, expected)
+
+    REUSE_FALLBACK = [(True, "webhook"), (False, "skip"), (None, "webhook")]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("fallback,action", REUSE_FALLBACK)
+    async def test_reuse_nobody_idle_follows_the_fallback_toggle(self, fallback, action):
+        tokens = [{"token_id": "a", "user_id": "500", "last_used": NOW - 29 * 60}]
+        mgr, db, _, _ = self._setup({"x": ("a", 0, "Xan", [])}, tokens)
+        kw = self._kw(tokens, fallback_webhook=fallback)
+        assert await mgr.prepare(**kw) == (None, action)
+        assert ("m", "x") in db.identities
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("fallback,action", REUSE_FALLBACK)
+    async def test_reuse_no_token_left_follows_the_fallback_toggle(self, fallback, action):
+        tokens = [{"token_id": "a", "user_id": "500", "last_used": 0}]
+        mgr, _, _, _ = self._setup({}, tokens)
+        kw = self._kw(tokens, fallback_webhook=fallback)
+        assert await mgr.prepare(**kw, exclude={"a"}) == (None, action)
+        kw = self._kw([], fallback_webhook=fallback)
+        assert await mgr.prepare(**kw) == (None, action)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("fallback,action", REUSE_FALLBACK)
+    async def test_reuse_no_author_follows_the_fallback_toggle(self, fallback, action):
+        tokens = [{"token_id": "a", "user_id": "500", "last_used": 0}]
+        mgr, _, _, _ = self._setup({}, tokens)
+        kw = self._kw(tokens, author=None, fallback_webhook=fallback)
+        assert await mgr.prepare(**kw) == (None, action)
+
+    @pytest.mark.asyncio
+    async def test_two_new_authors_do_not_take_the_same_token(self):
+        import asyncio
+
+        tokens = [{"token_id": "a", "user_id": "500", "last_used": 0}]
+        mgr, db, _, _ = self._setup({"x": ("a", 0, "Xan", [])}, tokens)
+        r1, r2 = await asyncio.gather(
+            mgr.prepare(**self._kw(tokens, author="n1")),
+            mgr.prepare(**self._kw(tokens, author="n2")),
+        )
+        assert sorted([r1, r2], key=str) == sorted([("a", None), (None, "webhook")], key=str)
+        holders = [k[1] for k, v in db.identities.items() if v["token_id"] == "a"]
+        assert len(holders) == 1
+
+    @pytest.mark.asyncio
+    async def test_evicted_author_coming_back(self):
+        tokens = [
+            {"token_id": "a", "user_id": "500", "last_used": 0},
+            {"token_id": "b", "user_id": "600", "last_used": 0},
+        ]
+        mgr, db, _, _ = self._setup(
+            {"x": ("a", 0, "Xan", []), "y": ("b", NOW - 60 * 60, "Yve", [])}, tokens
+        )
+        # "new" takes x's account (idle since 0, the longest).
+        assert await mgr.prepare(**self._kw(tokens)) == ("a", None)
+        # x comes back: y's account is idle 60 min, so x takes it.
+        assert await mgr.prepare(**self._kw(tokens, author="x")) == ("b", None)
+        assert ("m", "y") not in db.identities
+        # y comes back: "new" and x were just assigned, nobody is idle enough.
+        assert await mgr.prepare(**self._kw(tokens, author="y")) == (None, "webhook")

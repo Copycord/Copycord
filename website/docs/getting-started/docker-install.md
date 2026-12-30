@@ -1,158 +1,125 @@
 ---
-sidebar_position: 3
-title: Docker Install
+sidebar_position: 6
+title: Docker (advanced)
 ---
+
+import Tabs from '@theme/Tabs';
+import TabItem from '@theme/TabItem';
 
 # Docker Install
 
-Docker is the recommended way to run Copycord. It handles all dependencies and makes updates easy.
+Run Copycord in a Docker container. Use this if you already run your apps with Docker; otherwise the [Quick Start](/docs/getting-started/quick-start) installer is simpler.
 
 ## Install Docker
 
-### Windows
+<Tabs groupId="os" queryString>
+<TabItem value="unix" label="Linux / macOS" default>
 
-1. Download and install [Docker Desktop for Windows](https://www.docker.com/products/docker-desktop)
-2. Follow the installation wizard
-3. Restart your computer if prompted
+On Linux (Ubuntu, Debian and most others), run:
 
-### Linux (Ubuntu/Debian)
-
-```bash
+```bash title="Terminal"
 curl -fsSL https://get.docker.com | sh
 ```
 
-Verify the installation:
+On macOS, install [Docker Desktop for Mac](https://www.docker.com/products/docker-desktop).
 
-```bash
-docker --version
-docker compose version
-```
+</TabItem>
+<TabItem value="windows" label="Windows">
 
-### macOS
+Install [Docker Desktop for Windows](https://www.docker.com/products/docker-desktop) and restart if asked.
 
-1. Download and install [Docker Desktop for Mac](https://www.docker.com/products/docker-desktop)
-2. Follow the installation wizard
+</TabItem>
+<TabItem value="docker" label="Docker">
 
-## Set up Copycord
+Docker is already installed. Continue with the next section.
 
-### 1. Create the project folder
+</TabItem>
+</Tabs>
 
-Create a new folder for Copycord and add the `docker-compose.yml` file:
+To check the install, run `docker compose version`.
 
-```
-copycord/
-├── docker-compose.yml
-└── data/              ← created automatically
-```
+## Start Copycord
 
-### 2. Create docker-compose.yml
+1. Create a folder named `copycord`.
+2. In that folder, create a file named `docker-compose.yml` with this content, and put your own password after `PASSWORD=`:
 
-Create a file named `docker-compose.yml` with the following content:
+   ```yaml title="docker-compose.yml"
+   services:
+     copycord:
+       image: ghcr.io/copycord/copycord:latest # or a release tag, such as v4.0.0.1
+       container_name: copycord
+       environment:
+         - PASSWORD=  # required
+       ports:
+         - '8080:8080'
+       volumes:
+         - ./data:/data
+       restart: unless-stopped
+   ```
 
-```yaml
-services:
-  admin:
-    image: ghcr.io/copycord/copycord:latest # Using version tag is recommended
-    container_name: copycord-admin
-    environment:
-      - ROLE=admin
-      - PASSWORD=copycord  # change this or remove the line to disable login
-    ports:
-      - '8080:8080'       # change the left port if 8080 is taken (e.g. "9060:8080")
-    volumes:
-      - ./data:/data
-    restart: unless-stopped
+3. In the same folder, start the container:
 
-  server:
-    image: ghcr.io/copycord/copycord:latest # Using version tag is recommended
-    container_name: copycord-server
-    environment:
-      - ROLE=server
-    volumes:
-      - ./data:/data
-    depends_on:
-      - admin
-    restart: unless-stopped
+   ```bash title="Terminal"
+   docker compose up -d
+   ```
 
-  client:
-    image: ghcr.io/copycord/copycord:latest # Using version tag is recommended
-    container_name: copycord-client
-    environment:
-      - ROLE=client
-    volumes:
-      - ./data:/data
-    depends_on:
-      - admin
-    restart: unless-stopped
-```
+   Docker downloads the image and starts Copycord. Your data is stored in the `data` folder next to `docker-compose.yml`.
 
-:::tip Customizing the password
-Change `PASSWORD=copycord` to your preferred password, or remove the line entirely to disable dashboard authentication.
-:::
+4. Open `http://localhost:8080`, log in with your `PASSWORD` and continue with [First Run](/docs/getting-started/first-run).
 
-### 3. Launch Copycord
+The container accepts connections from every network, so Copycord does not start while `PASSWORD` is empty or `copycord`. If another layer, such as a reverse proxy with its own login, already protects the dashboard, `COPYCORD_ALLOW_INSECURE_DASHBOARD=1` skips this check.
 
-Open a terminal in the folder containing `docker-compose.yml` and run:
+## Manage the container
 
-```bash
-docker compose up -d
-```
+Run these commands in the folder with `docker-compose.yml`.
 
-This pulls the Copycord images and starts all three services. The dashboard will be available at:
+| Task | Command |
+|------|---------|
+| Check that it runs | `docker compose ps` |
+| Follow the log | `docker compose logs -f` |
+| Stop | `docker compose down` |
+| Start or apply a change to `docker-compose.yml` | `docker compose up -d` |
 
-**http://localhost:8080**
-
-### Verify it's running
-
-```bash
-docker compose ps
-```
-
-You should see three containers running: `copycord-admin`, `copycord-server`, and `copycord-client`.
-
-## Managing Copycord
-
-### View logs
-
-```bash
-# All services
-docker compose logs -f
-
-# Specific service
-docker compose logs -f admin
-docker compose logs -f server
-docker compose logs -f client
-```
-
-### Stop Copycord
-
-```bash
-docker compose down
-```
-
-Or use **Docker Desktop** on Windows/macOS to stop the containers from the GUI.
+The log shows the dashboard's lines and the warnings and errors from the server and client, tagged `[admin]`, `[server]` or `[client]`. The full logs are on the dashboard's **Logs** page and in `data/server.out`, `data/client.out` and `data/scraper.out`. See [Where logs go](/docs/dashboard/system#where-logs-go).
 
 ### Update Copycord
 
-1. Edit `docker-compose.yml` and update the image tag to the [latest release](https://github.com/Copycord/Copycord/releases)
-2. Pull and restart:
+1. If you pinned a release tag, change it in `docker-compose.yml` to the [latest release](https://github.com/Copycord/Copycord/releases).
+2. Pull the new image and restart:
 
-```bash
-docker compose pull
-docker compose up -d
-```
+   ```bash title="Terminal"
+   docker compose pull
+   docker compose up -d
+   ```
 
 ### Change the dashboard port
 
-Edit `docker-compose.yml` and change the port mapping on the admin service:
+To use another port, change the left number of the port mapping, then run `docker compose up -d`:
 
-```yaml
-ports:
-  - '9060:8080'  # dashboard now at http://localhost:9060
+```yaml title="docker-compose.yml"
+    ports:
+      - '9060:8080'  # dashboard at http://localhost:9060
 ```
 
-Then restart: `docker compose up -d`
+### Run copycord commands
 
-## Next steps
+The [`copycord` command](/docs/cli) is installed in the container. To run it, prefix it with `docker compose exec copycord /opt/venvs/copycord/bin/`:
 
-Head to [First Run](/docs/getting-started/first-run) to configure your tokens and create your first server mapping.
+```bash title="Terminal"
+docker compose exec copycord /opt/venvs/copycord/bin/copycord doctor
+docker compose exec copycord /opt/venvs/copycord/bin/copycord backup
+```
+
+To restore a backup, see [`copycord restore`](/docs/cli#copycord-restore). `copycord update` and `copycord service` do not apply to Docker.
+
+## File ownership
+
+Copycord runs as the user `copycord` (uid and gid 1000). The container starts as root only to give the `data` folder to that user, then switches to it. Where ownership cannot be changed, such as Docker Desktop bind mounts on Windows, Copycord keeps running as root.
+
+If you set `user:` in the compose file and Copycord exits with "is not writable", give the folder to uid 1000 once on the host:
+
+```bash title="Terminal"
+sudo chown -R 1000:1000 ./data
+```
+
+If you ran Copycord v3 with Docker, see [Upgrading from v3](/docs/getting-started/upgrading-from-v3).

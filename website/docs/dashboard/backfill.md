@@ -1,96 +1,62 @@
 ---
-sidebar_position: 6
-title: History Import (Backfill)
+title: History import (backfill)
 ---
 
-# History Import (Backfill)
+# History import (backfill)
 
-Copycord's backfill feature lets you import historical messages from source channels — not just new ones sent after setup. You can backfill a single channel or multiple channels at once using the batch backfill.
+The **Backfill channels** task copies the message history of source channels into their clones, so the clone also has the messages sent before you set up Copycord. One run can cover one channel, several channels or whole categories.
 
-## Starting a backfill
+Both the server bot and the client must be running to start a backfill.
 
-1. Navigate to the **Channels** page
-2. Select the channel(s) you want to backfill
-3. Click **Clone** (single channel) or select multiple channels and click **Batch Backfill**
-4. Configure the backfill options in the popup dialog
-5. Click **Start** — the import will begin processing in the background
+## Import channel history
 
-### Single channel backfill
+1. Open the **Tasks** page and pick **Backfill channels** in **Task types**.
+2. Click **Run task**.
+3. In **Mapping**, pick the mapping.
+4. Under **Channels**, tick the channels to import. Ticking a category picks every channel in it. To find a channel, type its name in the search box.
+5. Under **How far back?**, pick a range. See [Range options](#range-options).
+6. Optional: turn on **Ignore cloned messages** to skip messages that are already in the clone.
+7. If the form shows **Some picked channels have an unfinished backfill**, pick **Resume previous** or **Start new**. See [Resume an unfinished backfill](#resuming-an-unfinished-backfill).
+8. Click **Start**.
 
-Click the clone button on any individual channel card to open the backfill dialog for that specific channel.
+The run page opens with one step per channel. Each step shows how many messages were pulled and delivered; channels waiting their turn show their place in the queue. Messages are posted oldest first.
 
-### Batch backfill
-
-Select multiple channels by clicking their cards (they'll highlight when selected), then click the batch action button. The batch dialog lets you configure one set of options that apply to all selected channels at once.
+When the run ends, its summary counts the messages delivered and the channel steps done, failed, skipped and cancelled.
 
 ## Range options
 
-When starting a backfill, you can choose how far back to import:
+| Option | What is imported |
+|--------|------------------|
+| **All history** | Every message, from the start of the channel |
+| **Since date/time** | Messages sent after a date and time |
+| **Between dates** | Messages between a **From** and a **To** date and time |
+| **Last N messages** | The most recent N messages |
 
-| Option | Description |
-|--------|-------------|
-| **All history** | Import the entire message history of the channel from the very beginning |
-| **Since date/time** | Import messages sent after a specific date and time |
-| **Between dates** | Import messages within a specific date and time range (from/to) |
-| **Last N messages** | Import only the most recent N messages |
+**Since date/time** and **Between dates** take a date and an optional time. A date without a time means midnight at the start of that day, except for the **To** date of **Between dates**, which includes the whole day. With a time, the exact time is used.
 
-The **Since** and **Between** options support both date-only and date-with-time selection. If you only pick a date without a time, it defaults to the start of that day (midnight). If you select a specific time, the backfill will use the exact timestamp.
+## Avoid duplicate messages
 
-:::tip Date range for Between mode
-When using **Between dates** with date-only values, the "To" date is inclusive — the range extends through the end of that day. When a specific time is selected, the exact timestamp is used as the cutoff.
-:::
+**Ignore cloned messages** skips every message that already has a clone, so you can run a backfill again, or fill the gaps after a partial one, without posting duplicates. Copycord decides this from its stored message records before the run starts.
 
-## Backfill mode (batch only)
+Messages whose records were deleted, for example by a [Purge messages](/docs/dashboard/purge-and-sync#purge-messages) run, count as not cloned and are copied again.
 
-The batch backfill dialog includes a **Mode** selector:
+## Resuming an unfinished backfill
 
-| Mode | Description |
-|------|-------------|
-| **Resume previous** | Resumes any in-progress backfill runs. If no previous run exists for a channel, a fresh run is started automatically |
-| **Start new** | Discards any in-progress runs and begins fresh backfills for all selected channels |
+When a backfill is interrupted, for example by a restart or **Cancel run**, each of its channels keeps a checkpoint. To continue:
 
-## Settings
+1. Start a new **Backfill channels** run for the same channels.
+2. When the form shows **Some picked channels have an unfinished backfill**, pick **Resume previous**.
+3. Click **Start**.
 
-### Ignore cloned messages
+| Mode | Effect |
+|------|--------|
+| **Resume previous** | Each unfinished channel continues from its checkpoint. A channel without one starts from the beginning |
+| **Start new** | The checkpoints are discarded and every picked channel starts from the beginning |
 
-When enabled, the backfill will skip messages that have already been cloned to the target server. Before starting the backfill, Copycord checks its local database for existing cloned message records and filters out any original message IDs that already have a clone. The server only receives the remaining uncloned messages.
+If the bots stop during a backfill, the run is cancelled with **Bots stopped**.
 
-This is useful when:
-- You need to re-run a backfill but don't want to duplicate messages that were already cloned
-- A previous backfill was partially completed and you want to fill in the gaps without duplicates
+## How long a backfill takes
 
-:::caution DB_CLEANUP_MSG and message records
-This feature relies on cloned message records stored in the database. If `DB_CLEANUP_MSG` is enabled in your [mapping settings](/docs/configuration/cloning-options#database-maintenance), old message records are periodically purged — which means previously cloned messages may no longer be detected. Consider disabling `DB_CLEANUP_MSG` for mappings where you plan to use this feature, so that message records are retained.
-:::
-
-## How it works
-
-When you start a backfill:
-
-1. The **client** fetches message history from the source channel page by page
-2. Messages are sent to the **server** via WebSocket
-3. The **server** posts them to the clone channel using webhooks
-4. Progress is tracked and displayed in the dashboard
-
-Messages are imported in chronological order (oldest first), preserving the conversation flow.
-
-## Monitoring progress
-
-The dashboard shows:
-
-- **Queue** — Backfill jobs waiting to start
-- **In-flight** — Currently running backfill operations
-- **Progress** — Messages delivered vs. expected for each job
-
-## Resuming interrupted backfills
-
-If a backfill is interrupted (e.g., bot restart, network issue), you can resume it from where it left off. The dashboard shows resume information for incomplete backfills, including the last checkpoint and number of messages delivered.
-
-For single channel backfills, Copycord will automatically prompt you to resume if an incomplete run is detected. For batch backfills, select **Resume previous** in the Mode selector.
-
-## Limits and considerations
-
-- **Rate limits** — Discord imposes rate limits on message fetching. Copycord automatically handles these with built-in delays
-- **Large channels** — Channels with tens of thousands of messages may take a while. The page delay prevents hitting rate limits
-- **Attachments** — Media files are re-uploaded to the clone, which adds processing time
-- **Order** — Messages appear in chronological order, but Discord may display them slightly differently since they're posted via webhook
+- Discord limits how fast messages can be read and posted. Copycord waits as Discord asks, so channels with tens of thousands of messages can take a long time.
+- Attachments are downloaded and uploaded again, which adds time.
+- Messages are posted in their original order, but each shows the time it was posted to the clone.

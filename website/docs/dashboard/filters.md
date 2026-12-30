@@ -5,51 +5,57 @@ title: Filters
 
 # Filters
 
-Filters give you fine-grained control over which channels and categories Copycord clones. Instead of mirroring everything, you can pick exactly what you want.
+Filters choose what Copycord clones for one mapping: which categories and channels, which roles, and which messages.
 
-## Filter modes
+## Edit a mapping's filters
 
-Each mapping supports two filter modes:
+1. On the **Bots** card, click **Stop**.
+2. In **Cloning Configuration**, click **Filters** on the mapping card.
+3. Add or remove values in the lists described below. To add a value, type it and press Enter; you can also paste several IDs at once. To pick categories or channels by name, click the browse button next to the list.
+4. Click **Save Filters**.
 
-### Whitelist mode
+## Allow only some channels
 
-Only the channels and categories you explicitly select will be cloned. Everything else is ignored.
+When an allow list has values, only what it lists is cloned. An empty list allows everything.
 
-**Best for**: When you only want a few specific channels from a large server.
+| List | Effect |
+|------|--------|
+| **Allowed Category IDs** | Only these categories and their channels are cloned |
+| **Allowed Channel / Thread IDs** | Only these channels are cloned. Thread and forum post IDs work too |
 
-### Exclude mode
+Use the allow lists when you want a few channels from a large server.
 
-Everything is cloned **except** the channels and categories you select.
+## Block some channels
 
-**Best for**: When you want most of the server but need to skip a few channels.
+Everything is cloned except what the block lists name.
 
-## Setting up filters
+| List | Effect |
+|------|--------|
+| **Blocked Category IDs** | Channels in these categories are not cloned |
+| **Blocked Channel / Thread IDs** | These channels and threads are not cloned |
+| **Blocked Channel Name Patterns** | Channels whose names match are not cloned. `*` matches any text and `?` one character, for example `ticket-*`. A pattern without wildcards matches any name that contains it |
 
-1. Go to the **Filters** page in the dashboard (or navigate from a guild mapping)
-2. Select the mapping you want to filter
-3. Choose your filter mode (whitelist or exclude)
-4. Select the channels and/or categories to include or exclude
-5. Click **Save**
+You can combine allow and block lists, for example allow a category and block one channel in it.
 
-## Category filters
+To block a channel from the **Channels** page instead, use **Add channel to blacklist** in its row menu; see [Channels](/docs/dashboard/channels).
 
-When you filter a **category**, all channels within that category are affected. This is a quick way to include or exclude entire sections of a server.
+## Block roles
 
-## Channel filters
+1. Under **Blocked roles**, click **Fetch roles from Discord** to load the host server's roles.
+2. Tick the roles that should not be cloned.
 
-You can also filter individual **channels** within a category. This gives you more granular control — for example, you could whitelist a category but exclude one specific channel within it.
+## Block messages
 
-## Keyword blocking
+| List | Effect |
+|------|--------|
+| **Blocked Words / Phrases** | Messages that contain any of these words or phrases are not cloned |
+| **Whitelisted User IDs** | Only messages from these users are cloned |
+| **Blacklisted User IDs** | Messages from these users are not cloned |
 
-In addition to channel filters, you can block messages containing specific keywords:
+Blocked words are set here, per mapping, in **Blocked Words / Phrases**. There is no slash command for them.
 
-- Messages matching blocked keywords are silently dropped — they won't appear in the clone
-- Keywords are case-insensitive
-- You can manage blocked keywords via the dashboard or the `/block_add` and `/block_list` [slash commands](/docs/commands/filtering)
+## What happens to existing channels
 
-## How filters interact with syncing
-
-- **Filtered-out channels** are not created in the clone server
-- If a channel is filtered out after it was already cloned, the existing clone channel remains (it won't be deleted automatically)
-- New channels created in filtered categories follow the filter rules
-- Filters apply to **messages only** — structure changes (renames, deletes) for filtered channels are still tracked internally
+- A channel that is filtered out is not created in the clone server.
+- A channel that was cloned before you filtered it out stays in the clone. Copycord does not delete it.
+- New channels in a filtered category follow the filter.

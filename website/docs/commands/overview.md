@@ -1,61 +1,38 @@
 ---
 sidebar_position: 1
-title: Commands Overview
+title: Commands overview
 ---
 
-# Slash Commands Overview
+# Slash commands overview
 
-Copycord provides a comprehensive set of slash commands for managing your clone servers directly from Discord.
+Copycord's slash commands manage your clone servers from Discord. This page lists every command and what each one needs.
 
-## Before you start
+## Requirements
 
-:::important Prerequisites
-1. Your Discord user ID must be in the `COMMAND_USERS` configuration (set via the dashboard or `.env`)
-2. Commands must be run in the **clone server**, not the source server
-3. Both the server bot and client bot must be running
-:::
+- Your Discord user ID is in `COMMAND_USERS`. Set it in **Command Users** on the dashboard, with `copycord config set COMMAND_USERS <id>`, or as the `COMMAND_USERS` environment variable.
+- You run the command in the clone server, not the source server.
+- The server bot and the client are running.
 
-## Command categories
+## Reading the syntax
 
-| Category | Commands | Purpose |
-|----------|----------|---------|
-| [Monitoring](/docs/commands/monitoring) | `ping_server`, `ping_client`, `token_debug` | Check bot status, latency, and how user tokens appear to Discord |
-| [Filtering](/docs/commands/filtering) | `block_add`, `block_list` | Block messages by keyword |
-| [Announcements](/docs/commands/announcements) | `announcement_trigger_add`, `announce_subscription_toggle`, etc. | Keyword-triggered notifications |
-| [Roles](/docs/commands/roles) | `onjoin_role`, `onjoin_dm`, `role_block`, `role_mention`, etc. | Role management and auto-assignment |
-| [Assets](/docs/commands/assets) | `purge_assets`, `pull_assets` | Manage emojis, stickers, and roles |
-| [Webhooks](/docs/commands/webhooks) | `channel_webhook set/view/clear/list` | Custom webhook identities per channel |
-| [Exports](/docs/commands/exports) | `export_dms`, `mapping_debug` | Export DM history and debug info |
-| [Rewrites](/docs/commands/rewrites) | `rewrite add/list/remove` | Find-and-replace rules for messages |
+Each command is listed with what it does, its syntax, a table of its options and examples. In the syntax, `<value>` is a value you fill in and `[option:<value>]` is optional. In Discord, type the command name, then fill in each option in the field Discord shows for it.
 
-## Quick reference
+Message, DM and asset exports, history imports, purges and asset syncs are not slash commands. They run as tasks on the dashboard's [Tasks](/docs/dashboard/tasks) page.
 
-All commands at a glance:
+## All commands
 
-```
-/ping_server                              — Bot latency and server info
-/ping_client                              — Client latency and uptime
-/token_debug                              — How each user token appears to Discord
-/block_add <keyword>                      — Toggle keyword block
-/block_list                               — List blocked keywords
-/announcement_trigger_add                 — Create announcement trigger
-/announce_trigger_list                    — List/delete triggers
-/announce_subscription_toggle             — Subscribe to announcements
-/announce_subscription_list               — List/delete subscriptions
-/announce_help                            — Announcement system help
-/onjoin_dm <server_id>                    — Toggle join DM alerts
-/onjoin_role <role>                       — Toggle on-join role
-/onjoin_roles                             — List on-join roles
-/onjoin_sync                              — Sync on-join roles to members
-/purge_assets <type> <confirm>            — Bulk delete assets
-/pull_assets <asset>                      — Export emojis/stickers to ZIP
-/role_block <role|roleid>                 — Block role from cloning
-/role_block_clear                         — Clear all role blocks
-/role_mention add|list|delete             — Auto-mention roles on messages
-/channel_webhook set|view|clear|list      — Custom webhook identity
-/channel_webhook set_all|clear_all        — Bulk webhook identity
-/export_dms <user_id>                     — Export DM history
-/mapping_debug                            — Debug guild mapping
-/env msg_cleanup days:<n>                 — Set message retention
-/rewrite add|list|remove                  — Word/phrase rewrites
-```
+| Command | What it does | Page |
+|---------|--------------|------|
+| `/ping_server` | Shows the server bot's latency and server details | [Monitoring](/docs/commands/monitoring) |
+| `/ping_client` | Shows the client's latency and uptime | [Monitoring](/docs/commands/monitoring) |
+| `/search` | Finds cloned messages by original author, channel, date, attachments or embeds | [Search](/docs/commands/search) |
+| `/onjoin_role` | Adds or removes an on-join role | [Roles](/docs/commands/roles) |
+| `/onjoin_roles` | Lists or clears the on-join roles | [Roles](/docs/commands/roles) |
+| `/onjoin_sync` | Gives the on-join roles to current members | [Roles](/docs/commands/roles) |
+| `/onjoin_dm` | Turns join DM alerts for a server on or off | [Roles](/docs/commands/roles) |
+| `/channel_webhook set`, `view`, `clear`, `list` | Manages one channel's webhook name and avatar | [Webhooks](/docs/commands/webhooks) |
+| `/channel_webhook set_all`, `clear_all` | Manages the webhook name and avatar of every channel | [Webhooks](/docs/commands/webhooks) |
+| `/role_mention add`, `list`, `delete` | Manages roles mentioned on cloned messages | [Webhooks](/docs/commands/webhooks#role-mentions) |
+| `/mapping_debug` | Shows the mapping's data and settings | [Exports and debugging](/docs/commands/exports) |
+| `/debug_report` | Makes a ZIP of the database with secrets removed | [Exports and debugging](/docs/commands/exports) |
+| `/rewrite add`, `list`, `remove` | Manages find-and-replace rules | [Rewrites](/docs/commands/rewrites) |

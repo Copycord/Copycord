@@ -1,63 +1,30 @@
 ---
 sidebar_position: 8
-title: Exports
+title: Exports and debugging
 ---
 
-# Export Commands
+# Exports and debugging
 
-Export DM histories and debug information.
-
-## `/export_dms`
-
-Export a user's DM (direct message) history to a JSON file, with optional real-time webhook forwarding.
-
-**Parameters:**
-
-| Parameter | Required | Description |
-|-----------|----------|-------------|
-| `user_id` | Yes | The Discord user ID to export DMs from |
-| `webhook_url` | No | Webhook URL to forward messages to in real time |
-| `json_file` | No | Save a JSON snapshot (default: `true`) |
-
-**Usage:**
-```
-/export_dms 123456789012345678
-/export_dms 123456789012345678 https://discord.com/api/webhooks/123/abc true
-```
-
-:::note
-- Only one DM export per user can run at a time
-- The user token (client) must have DM history with the target user
-- Messages are exported chronologically
-:::
-
----
+These commands collect information for troubleshooting and bug reports. Exports are not slash commands: message exports, DM exports and avatar downloads run as tasks on the dashboard; see [Exports and downloads](/docs/dashboard/exports).
 
 ## `/mapping_debug`
 
-Show a debug view of the current clone's guild mapping. Displays internal mapping data for troubleshooting.
+Shows the stored data and settings of this clone server's guild mapping.
 
-**Usage:**
 ```
 /mapping_debug
 ```
 
----
+This command has no options.
 
-## `/env msg_cleanup`
+## `/debug_report`
 
-Set how many days stored messages are kept in the database before automatic cleanup.
+Makes a ZIP file with a JSON copy of every Copycord database table, one file per table, to attach to a bug report.
 
-**Parameters:**
-
-| Parameter | Required | Description |
-|-----------|----------|-------------|
-| `days` | Yes | Number of days to retain messages (minimum: 1) |
-
-**Usage:**
 ```
-/env msg_cleanup days:7
-/env msg_cleanup days:30
+/debug_report
 ```
 
-This controls when old message records are automatically pruned from the database.
+This command has no options.
+
+Only you can see the reply. Secrets are removed: tokens, webhook URLs, passwords, API keys and similar columns, and settings whose name marks them as secret. The file still describes your servers and mappings, so share it only with people you trust.

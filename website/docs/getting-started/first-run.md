@@ -1,78 +1,65 @@
 ---
-sidebar_position: 5
+sidebar_position: 2
 title: First Run
+description: Log in to the dashboard, save your tokens and create your first guild mapping.
 ---
 
 # First Run
 
-Now that Copycord is installed, let's configure it and create your first server clone.
+Set up Copycord in the web dashboard after you install it: save your tokens, create your first clone and start the bots. All setup happens in the dashboard.
 
-## 1. Open the dashboard
+## Before you begin
 
-Open your browser and go to:
+- Copycord is installed and running. See the [Quick Start](/docs/getting-started/quick-start), or [Docker Install](/docs/getting-started/docker-install) for Docker.
+- You have a clone server, a bot token and a user token. See [Discord Setup](/docs/getting-started/discord-setup).
 
-```
-http://localhost:8080
-```
+## Log in
 
-If you set a password during installation, you'll see a login screen. Enter the password you configured.
+Open `http://localhost:8080` and log in with the password the installer showed at the end. If you changed `ADMIN_PORT`, use that port.
 
-## 2. Enter your tokens
+To print the password again, run `copycord config get PASSWORD --show-secrets`. To choose your own, see [Configuration File (.env)](/docs/getting-started/configuration#change-a-setting).
 
-On the main dashboard page, you'll find fields to enter your tokens:
+## Save your tokens and settings
 
-1. **Server Token** — Paste the **bot token** from the Discord Developer Portal
-2. **Client Token** — Paste the **user token** you extracted from your browser
+The **Configuration** page opens after you log in. In its **Global Configuration** card:
 
-Click **Save** to store the tokens.
+1. In **Server Token**, paste the bot token.
+2. In **Client Token**, paste the user token.
+3. Optional: in **Command Users**, add your Discord user ID so you can use the [slash commands](/docs/commands/overview) in your clone server.
+4. Click **Save**.
 
-## 3. Set command users
+To find your Discord user ID, turn on **Developer Mode** in Discord's **Settings > Advanced**, right-click your username and click **Copy User ID**.
 
-In the dashboard settings, add your Discord user ID to **Command Users**. This authorizes you to use Copycord's slash commands in your clone server.
+The card also has **Auto Start** (start the bots whenever Copycord starts), **Log Level** and **Max Log Size**. The button next to **Client Token** manages backup client tokens.
 
-:::tip How to find your Discord user ID
-1. Open Discord Settings → Advanced → Enable **Developer Mode**
-2. Right-click your username anywhere in Discord
-3. Click **Copy User ID**
-:::
+## Add the bot to your clone server
 
-## 4. Add your bot to the clone server
+If you did not invite the bot during [Discord Setup](/docs/getting-started/discord-setup#invite-the-bot-to-your-clone-server), click **Add Bot to Server** at the bottom of the Global Configuration card and choose your clone server. The button turns on once the server token is saved and checked.
 
-Once your tokens are saved and validated, an **Add Bot to Server** button appears on the dashboard. Click it to invite your bot to your clone server with the right permissions — no need to manually build an invite URL.
+## Create a guild mapping
 
-## 5. Start the bots
+A guild mapping links a source server to your clone server. Mappings are locked while the bots run, so create it before you start them.
 
-Click the **Start** button to launch both the server bot and client bot. The status chips will show green "running" when both are connected.
+1. In the **Cloning Configuration** card, click **+** (Add new mapping).
+2. Optional: enter a **Mapping Name**.
+3. In **Host Guild**, enter the ID of the server you want to clone. Your user account must be a member of it.
+4. In **Clone Guild**, enter the ID of your clone server.
+5. Click **Save Mapping**.
 
-## 6. Create a guild mapping
+The same window holds the [cloning options](/docs/configuration/cloning-options) for this mapping. You can add as many mappings as you need, each with its own clone server.
 
-A **guild mapping** links a source server to your clone server:
+## Start the bots
 
-1. Click **Create Mapping** (or go to the Guilds page)
-2. Select the **Source Server** — the server you want to clone (must be accessible by your user account)
-3. Select the **Clone Server** — the empty server where your bot is
-4. Click **Create**
+In the **Bots** card, click **Start**. The button stays off until both tokens are saved and valid. When each bot is connected, its **State** shows "running".
 
-## 7. Watch the magic
+Copycord then reads the source server, creates the matching channels, categories and roles in your clone server, and copies new messages as they are sent. To change the mappings or the Global Configuration card later, stop the bots first.
 
-Once the mapping is created and both bots are running, Copycord will:
+To follow what happens, open the **Logs** page, or click **View server logs** or **View client logs** in the Bots card. The terminal, or `docker compose logs`, shows only warnings and errors from the bots. See [Where logs go](/docs/dashboard/system#where-logs-go).
 
-1. **Scan** the source server structure
-2. **Create** matching channels, categories, and roles in the clone
-3. **Start forwarding** new messages in real time
+## Next steps
 
-You'll see activity in the dashboard logs and messages appearing in your clone server.
-
-## What's next?
-
-Now that your first clone is running, explore these features:
-
-- **[Backfill history](/docs/dashboard/backfill)** — Import old messages from before you set up Copycord
-- **[Configure filters](/docs/dashboard/filters)** — Choose which channels to include or exclude
-- **[Customize cloning options](/docs/configuration/cloning-options)** — Fine-tune what gets synced
-- **[Set up forwarding](/docs/dashboard/forwarding)** — Send messages to Telegram or other services
-- **[Learn slash commands](/docs/commands/overview)** — Manage your clone from within Discord
-
-:::tip Multiple servers
-You can create as many guild mappings as you need — Copycord supports cloning multiple source servers simultaneously.
-:::
+- [Backfill](/docs/dashboard/backfill): copy the messages sent before you set up Copycord.
+- [Filters](/docs/dashboard/filters): choose which channels to include or exclude.
+- [Cloning options](/docs/configuration/cloning-options): choose what gets synced.
+- [Forwarding](/docs/dashboard/forwarding): send messages to Telegram or other services.
+- [Slash commands](/docs/commands/overview): manage your clone from Discord.

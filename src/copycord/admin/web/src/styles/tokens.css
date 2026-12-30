@@ -1,0 +1,437 @@
+/* Tailwind entry and design tokens. The palette: near-black surfaces barely
+   tinted toward the brand hue (base #0c0c14, surface #181822, which the inputs,
+   selects and raised cards share with the mapping cards), a near-neutral grey
+   for secondary buttons (#1a1a1e, card hover #212126), hairline
+   borders (#262637, strong #34344a), input borders #64647f, two text steps (#ededf4, #a3a3b8), the brand purple as the one accent,
+   and semantic status colours: success #3ecf8e, warning #f5a524 (cancelled and
+   stopped too), danger #f0506e, info #4f9cf7, neutral #8b8b9e. */
+@import "tailwindcss";
+
+@theme {
+  --color-page: #0c0c14;
+  --color-bg2: #262637;
+  --color-bg-2: #181822;
+  --color-bg-3: #181822;
+  --color-card: #181822;
+  --color-card-solid: #181822;
+  --color-text: #ededf4;
+  --color-text-1: #ededf4;
+  --color-text-2: #a3a3b8;
+  --color-muted: #a3a3b8;
+  --color-border: #262637;
+  --color-line-1: rgba(255, 255, 255, 0.08);
+  --color-line-2: rgba(255, 255, 255, 0.14);
+  --color-primary: #8b5cf6;
+  --color-primary-600: #7c3aed;
+  --color-primary-700: #6d28d9;
+  --color-accent: #a78bfa;
+  --color-brand-ghost: rgba(139, 92, 246, 0.14);
+  --color-danger: #f0506e;
+  --color-good: #3ecf8e;
+  /* Active work (a running or queued task run); the only blue in the theme. */
+  --color-info: #4f9cf7;
+  /* Warning: cancelled, stopped, degraded, customised. */
+  --color-custom-ink: #f5a524;
+  --color-progress: #a78bfa;
+  --color-control: #181822;
+  --color-rail-hover: rgba(255, 255, 255, 0.05);
+  /* A dropdown menu item under the pointer or keyboard focus: the same faint white wash
+     (wash-6) the token and provider menus use, visible on the #181822 menu surface.
+     Danger items take danger-a10 instead. */
+  --color-menu-item-hover: rgba(255, 255, 255, 0.06);
+  --color-rail-active: rgba(139, 92, 246, 0.16);
+
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial,
+    "Noto Sans", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+
+  /* Every text size uses the browser's normal line height. */
+  --text-xs--line-height: normal;
+  --text-sm--line-height: normal;
+  --text-base--line-height: normal;
+  --text-lg--line-height: normal;
+  --text-xl--line-height: normal;
+  --text-2xl--line-height: normal;
+  --text-3xl--line-height: normal;
+
+  --radius-rail: 4px;
+  --radius-input: 8px;
+  --radius-btn: 10px;
+  --radius-control: 12px;
+  --radius-panel: 16px;
+  --radius-card: 18px;
+
+  /* Flat surfaces: a hairline-deep shadow at most, no coloured glows. */
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --shadow-soft: 0 1px 2px rgba(0, 0, 0, 0.2);
+  --shadow-accent: 0 1px 2px rgba(0, 0, 0, 0.2);
+  --shadow-danger: 0 1px 2px rgba(0, 0, 0, 0.25);
+  /* Modals, dialogs, menus, dropdowns and tooltips: tight and faint, so no dark ring
+     shows around them; the lighter surface and the hairline border carry the lift. */
+  --shadow-popover: 0 8px 24px rgba(0, 0, 0, 0.28);
+
+  --spacing-header: 60px;
+  --spacing-footer: 48px;
+  --spacing-page: 28px;
+  --spacing-control: 34px;
+  --spacing-menu-btn: 36px;
+  --spacing-drawer: min(320px, 86vw);
+}
+
+/* The page column every route shares: centered, 1320px at most, inside the body's 28px gutters. */
+@theme static {
+  --layout-max: 1320px;
+}
+
+/* Role tokens for component colours. Static so the
+   ones only read through var() in inline styles are always emitted. */
+@theme static {
+  --color-border-strong: #34344a;
+  /* The boundary of an input, select or text area: 3:1 on the surface it sits on (WCAG 1.4.11). */
+  --color-border-input: #64647f;
+  --color-surface-deep: #181822;
+  --color-control-top: #181822;
+  --color-text-soft: #ededf4;
+  --color-text-status: #a3a3b8;
+  --color-accent-soft: #c4b5fd;
+  --color-accent-deep: #5a27c9;
+  --color-good-deep: #23a06a;
+  --color-primary-hover: #9366f9;
+  --color-primary-edge: #4c2d7a;
+  --color-secondary-top: #1a1a1e;
+  --color-secondary-bottom: #1a1a1e;
+  --color-danger-soft: #f4728b;
+  --color-danger-strong: #d9405d;
+  --color-danger-deep: #c4304f;
+  --color-danger-edge: #7a2638;
+  --color-danger-text: #f9c0cb;
+  --color-wash-4: rgba(255, 255, 255, 0.04);
+  --color-wash-10: rgba(255, 255, 255, 0.1);
+  --color-shadow-18: rgba(0, 0, 0, 0.18);
+  --color-shadow-45: rgba(0, 0, 0, 0.45);
+  --color-shadow-50: rgba(0, 0, 0, 0.5);
+  /* Only the Login card reads this one; a flat card keeps a faint lift. */
+  --color-shadow-55: rgba(0, 0, 0, 0.2);
+  --color-shadow-60: rgba(0, 0, 0, 0.6);
+  --color-primary-a15: rgba(139, 92, 246, 0.15);
+  --color-primary-a28: rgba(139, 92, 246, 0.28);
+  --color-accent-a10: rgba(167, 139, 250, 0.1);
+  --color-accent-a18: rgba(167, 139, 250, 0.18);
+  --color-accent-a30: rgba(167, 139, 250, 0.3);
+  --color-danger-a10: rgba(240, 80, 110, 0.1);
+  --color-danger-a35: rgba(240, 80, 110, 0.35);
+
+  /* Dashboard */
+  --color-field-readonly: #181822;
+  --color-card-hover: rgba(33, 33, 38, 0.6);
+  --color-log-bg: #0c0c14;
+  --color-log-input-bg: #181822;
+  --color-log-input-edge: var(--color-border-input);
+  --color-log-input-focus: #8b5cf6;
+  --color-table-rule: #34344a;
+  --color-role-default: #99AAB5;
+  /* Running and stopped state chips: the success and danger soft tints laid
+     solid over a surface, with the status hue as the text. */
+  --color-run-bg: #182c2b;
+  --color-run-text: #3ecf8e;
+  --color-stop-bg: #311b27;
+  --color-stop-text: #f7a1b2;
+  /* Stopping: the warning tint laid the same way, from a Stop click until the role has exited. */
+  --color-stopping-bg: #32271a;
+  --color-stopping-text: #f5a524;
+  --color-ok: #3ecf8e;
+  --color-warn: #f5a524;
+  --color-fail: #f0506e;
+  --color-favorite: #f5a524;
+  /* The Redeem code menu item's hover: its label and gift turn gold over a faint gold wash. */
+  --color-gold: #f5c542;
+  --color-update: #f0506e;
+  --color-good-pale: #8fe6bd;
+  --color-danger-pale: #f7a1b2;
+  --color-note: #f5a524;
+  --color-star: #ffd54f;
+  --color-promo-edge: #34344a;
+  --color-github-top: #24292f;
+  --color-github-bottom: #0d1117;
+  --color-discord: #5865f2;
+  --color-discord-light: #8ea1f2;
+  --color-discord-deep: #404eed;
+  --color-discord-glow-light: #a9b7ff;
+  --color-discord-glow-mid: #6d7ef7;
+  --color-discord-bg: #2b2d31;
+  --color-discord-text: #dbdee1;
+  --color-discord-mention: #c9cdfb;
+  --color-discord-a30: rgba(88, 101, 242, 0.3);
+  --color-kofi-top: #fca5a5;
+  --color-kofi-bottom: #ec4899;
+  --color-wash-0: rgba(255, 255, 255, 0);
+  --color-wash-2: rgba(255, 255, 255, 0.02);
+  --color-wash-6: rgba(255, 255, 255, 0.06);
+  --color-wash-12: rgba(255, 255, 255, 0.12);
+  --color-wash-18: rgba(255, 255, 255, 0.18);
+  --color-wash-20: rgba(255, 255, 255, 0.2);
+  --color-wash-35: rgba(255, 255, 255, 0.35);
+  /* shadow-20 and shadow-40 sit under flat cards (forwarding rules, the
+     mapping and guild placeholders), so they are near-none. */
+  --color-shadow-20: rgba(0, 0, 0, 0.1);
+  --color-shadow-25: rgba(0, 0, 0, 0.25);
+  --color-shadow-32: rgba(0, 0, 0, 0.32);
+  --color-shadow-35: rgba(0, 0, 0, 0.35);
+  --color-shadow-40: rgba(0, 0, 0, 0.1);
+  --color-accent-a12: rgba(167, 139, 250, 0.12);
+  --color-danger-a8: rgba(240, 80, 110, 0.08);
+  --color-delete-a10: rgba(240, 80, 110, 0.1);
+  --color-fail-a10: rgba(240, 80, 110, 0.1);
+  --color-ok-a10: rgba(62, 207, 142, 0.1);
+  --color-ok-a12: rgba(62, 207, 142, 0.12);
+  --color-warn-a10: rgba(245, 165, 36, 0.1);
+  --color-warn-a12: rgba(245, 165, 36, 0.12);
+  --color-favorite-a10: rgba(245, 165, 36, 0.1);
+  --color-favorite-a40: rgba(245, 165, 36, 0.4);
+  --color-danger-pale-a12: rgba(247, 161, 178, 0.12);
+  --color-star-a55: rgba(255, 213, 79, 0.55);
+
+  /* Channels */
+  --color-menu-hover: #8b8b9e;
+  --color-native-select: #efefef;
+  --color-wash-4-5: rgba(255, 255, 255, 0.045);
+  --color-good-a12: rgba(62, 207, 142, 0.12);
+
+  /* Guilds */
+  --color-dialog-text: #ededf4;
+  --color-dialog-small: #181822;
+  --color-accent-a22: rgba(167, 139, 250, 0.22);
+  --color-good-a18: rgba(62, 207, 142, 0.18);
+
+  /* Forwarding */
+  --color-good-strong: #26a06b;
+  --color-info-soft: #4f9cf7;
+  --color-muted-a40: rgba(163, 163, 184, 0.4);
+  --color-surface-deep-a95: rgba(24, 24, 34, 0.95);
+  --color-danger-a12: rgba(240, 80, 110, 0.12);
+  --color-primary-a12: rgba(139, 92, 246, 0.12);
+  --color-primary-a30: rgba(139, 92, 246, 0.3);
+  --color-info-a12: rgba(79, 156, 247, 0.12);
+  --color-slate-a10: rgba(139, 139, 158, 0.1);
+
+  /* Scraper */
+  --color-good-soft: #3ecf8e;
+  --color-caution: #f5a524;
+  --color-good-a15: rgba(62, 207, 142, 0.15);
+  --color-danger-a15: rgba(240, 80, 110, 0.15);
+
+  /* Logs */
+  --color-danger-light: #f7a1b2;
+  --color-slate: #8b8b9e;
+  --color-kind-thread: #f472b6;
+  --color-kind-role: #fb923c;
+  --color-kind-emoji: #22d3ee;
+  --color-kind-sticker: #e879f9;
+  --color-kind-guild: #c084fc;
+  --color-kind-permissions: #fdba74;
+  --color-kind-metadata: #7dd3fc;
+  --color-card-a50: rgba(24, 24, 34, 0.5);
+  --color-panel-a40: rgba(24, 24, 34, 0.4);
+  --color-panel-a60: rgba(24, 24, 34, 0.6);
+  --color-panel-a95: rgba(24, 24, 34, 0.95);
+  --color-well-a50: rgba(12, 12, 20, 0.5);
+  --color-well-a60: rgba(12, 12, 20, 0.6);
+  --color-primary-a6: rgba(139, 92, 246, 0.06);
+  --color-primary-a10: rgba(139, 92, 246, 0.1);
+  --color-primary-a20: rgba(139, 92, 246, 0.2);
+  --color-primary-a50: rgba(139, 92, 246, 0.5);
+  --color-accent-a15: rgba(167, 139, 250, 0.15);
+  --color-danger-a20: rgba(240, 80, 110, 0.2);
+  --color-caution-a15: rgba(245, 165, 36, 0.15);
+  --color-info-soft-a15: rgba(79, 156, 247, 0.15);
+  --color-slate-a15: rgba(139, 139, 158, 0.15);
+  --color-kind-thread-a15: rgba(244, 114, 182, 0.15);
+  --color-kind-role-a15: rgba(251, 146, 60, 0.15);
+  --color-kind-emoji-a15: rgba(34, 211, 238, 0.15);
+  --color-kind-sticker-a15: rgba(232, 121, 249, 0.15);
+  --color-kind-guild-a15: rgba(192, 132, 252, 0.15);
+  --color-kind-permissions-a15: rgba(253, 186, 116, 0.15);
+  --color-kind-metadata-a15: rgba(56, 189, 248, 0.15);
+}
+
+:root {
+  /* Card and side menu background: a flat surface (no purple wash), kept as
+     an image because the components set it through bg-(image:...). */
+  --card-gradient: linear-gradient(var(--color-card-solid), var(--color-card-solid));
+  /* Input and select background: flat, the mapping card surface. */
+  --control-gradient: linear-gradient(var(--color-control-top), var(--color-control));
+  --select-bg: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath fill='%23a3a3b8' d='M1.41 0L6 4.58 10.59 0 12 1.41l-6 6-6-6z'/%3E%3C/svg%3E")
+      no-repeat right 14px center,
+    var(--control-gradient);
+  /* The marks of the Checkbox and Radio controls (components/ui/Checkbox.tsx). */
+  --check-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='white' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 8.5l2.5 2.5L12 5.5'/%3E%3C/svg%3E");
+  --check-dash: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='white' stroke-width='2.2' stroke-linecap='round'%3E%3Cpath d='M4.5 8h7'/%3E%3C/svg%3E");
+  --radio-dot: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='3.5' fill='white'/%3E%3C/svg%3E");
+}
+
+@layer base {
+  /* Body: a flex column with the content column growing to push the
+     footer down, 28px side padding, header and footer room top and bottom. */
+  html,
+  body {
+    min-height: 100vh;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    line-height: normal;
+  }
+  html {
+    background: var(--color-page);
+  }
+  body {
+    margin: 0;
+    padding: 0 28px;
+    background: var(--color-page);
+    color: var(--color-text);
+    font-family: var(--font-sans);
+  }
+  body:has(#menu-toggle) {
+    padding-top: calc(var(--spacing-header) + 12px);
+    padding-bottom: calc(var(--spacing-footer) + max(24px, env(safe-area-inset-bottom)));
+  }
+  #root {
+    display: contents;
+  }
+  /* Form controls keep the browser font. */
+  button,
+  input,
+  select,
+  textarea {
+    font: revert;
+  }
+  a {
+    color: var(--color-accent);
+  }
+  /* Every scroller, the page itself included: a thin neutral thumb on a clear track. In the base layer so
+     a utility such as [scrollbar-width:none] still hides a bar on purpose. Chrome 121+ and Firefox read
+     the two standard properties; Safari and older Chrome read the -webkit- rules. */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-border-strong) transparent;
+  }
+  *::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  *::-webkit-scrollbar-track,
+  *::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  *::-webkit-scrollbar-thumb {
+    border: 2px solid transparent;
+    border-radius: 9999px;
+    background: var(--color-border-strong) padding-box;
+  }
+}
+
+/* A wide table's scroller (Messages): the bars stay visible on a faint track so a sideways scroll is
+   obvious without hovering. Outside the base layer so it wins over the clear-track default above. */
+.cc-hscroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-border-input) var(--color-line-1);
+}
+.cc-hscroll::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+.cc-hscroll::-webkit-scrollbar-track,
+.cc-hscroll::-webkit-scrollbar-corner {
+  background: var(--color-line-1);
+}
+.cc-hscroll::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 9999px;
+  background: var(--color-border-input) padding-box;
+}
+
+/* Skeleton placeholders (components/ui/Skeleton.tsx): a soft light sweep over
+   a faint surface block; reduced motion keeps the block and drops the sweep. */
+@keyframes cc-shimmer {
+  0% {
+    background-position: 100% 0;
+  }
+  100% {
+    background-position: -100% 0;
+  }
+}
+.cc-skeleton {
+  background-color: var(--color-line-1);
+  background-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--color-wash-4) 40%,
+    var(--color-line-2) 50%,
+    var(--color-wash-4) 60%,
+    transparent 100%
+  );
+  background-size: 200% 100%;
+  background-repeat: no-repeat;
+  animation: cc-shimmer 1.4s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cc-skeleton {
+    animation: none;
+    background-image: none;
+  }
+}
+
+/* Content that replaces a placeholder fades in over 180 ms instead of popping (useReveal in
+   components/ui/Skeleton.tsx); opacity only, so nothing moves. No `to` keyframe: the fade ends on the
+   element's own opacity (a locked card stays at 50%). Reduced motion shows it at once. */
+@keyframes cc-reveal {
+  from {
+    opacity: 0;
+  }
+}
+.cc-reveal {
+  animation: cc-reveal 180ms ease-out backwards;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cc-reveal {
+    animation: none;
+  }
+}
+
+/* Dashboard link cards (PromoCards.tsx): the star wobble, its spin on
+   hover and the donate heart beat. */
+@keyframes cc-star-wobble {
+  0% {
+    transform: rotate(-12deg);
+  }
+  50% {
+    transform: rotate(12deg);
+  }
+  100% {
+    transform: rotate(-12deg);
+  }
+}
+@keyframes cc-spin-360 {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes cc-heartbeat {
+  0% {
+    transform: scale(1);
+  }
+  14% {
+    transform: scale(1.15);
+  }
+  28% {
+    transform: scale(1);
+  }
+  42% {
+    transform: scale(1.15);
+  }
+  70% {
+    transform: scale(1);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
